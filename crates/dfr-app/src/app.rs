@@ -65,6 +65,7 @@ impl DfrApp {
                 self.analysis_sample = record.trigger_sample_index;
                 self.record = Some(record);
                 self.error_message = None;
+                self.request_plot_reset = true;
             }
             Ok(Err(e)) => self.error_message = Some(format!("Gagal membaca format DFR: {e}")),
             Err(e) => self.error_message = Some(format!("Gagal membaca file: {e}")),
@@ -186,6 +187,7 @@ impl DfrApp {
                         );
                         return;
                     }
+                    let previous_feeder = self.selected_feeder;
                     egui::ComboBox::from_id_salt("feeder_select")
                         .width(ui.available_width())
                         .selected_text(
@@ -198,6 +200,13 @@ impl DfrApp {
                                 ui.selectable_value(&mut self.selected_feeder, i, &feeder.name);
                             }
                         });
+                    if self.selected_feeder != previous_feeder {
+                        // Otherwise the waveform plots would keep the
+                        // previous feeder's pan/zoom and y-scale, which
+                        // reads as broken since the new data rarely shares
+                        // the old one's range.
+                        self.request_plot_reset = true;
+                    }
                 });
 
                 section_card(&mut columns[1], "Parameter Saluran", |ui| {
@@ -409,6 +418,11 @@ impl DfrApp {
             ui.label(RichText::new("Pilih feeder di tab Analisis.").color(theme::MUTED_FOREGROUND));
             return;
         };
+        // Folded into every plot id below: a second safety net against
+        // showing one feeder's data under another's stale pan/zoom/scale,
+        // on top of the explicit reset the combo box already triggers when
+        // the selection changes.
+        let feeder_index = self.selected_feeder;
         // Plotted in milliseconds rather than seconds: most DFR records last
         // well under a second, so a seconds axis only ever shows "0" and
         // "1" — milliseconds gives egui_plot enough range to lay out
@@ -478,7 +492,7 @@ impl DfrApp {
                          channel_name: &str,
                          color: egui::Color32,
                          time_axis: Option<egui_plot::VPlacement>| {
-            let mut plot = Plot::new(id)
+            let mut plot = Plot::new(format!("{id}_{feeder_index}"))
                 .height(PLOT_HEIGHT)
                 .show_background(true)
                 .show_axes([time_axis.is_some(), true])
