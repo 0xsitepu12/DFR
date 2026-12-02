@@ -3,7 +3,7 @@ use dfr_core::analysis::locate::{locate, FaultLoopInputs};
 use dfr_core::model::AnalogChannel;
 use dfr_core::Recording;
 use egui::RichText;
-use egui_plot::{HLine, Line, LineStyle, Plot, PlotPoints, VLine};
+use egui_plot::{HLine, Line, LineStyle, Plot, PlotBounds, PlotPoints, VLine};
 
 use crate::clock;
 use crate::feeder::{detect_feeders, Feeder};
@@ -26,6 +26,7 @@ pub struct DfrApp {
     ground_ratio: f64,
     error_message: Option<String>,
     active_tab: ActiveTab,
+    waveform_x_bounds: Option<[f64; 2]>,
     /// Set for exactly one frame after the user clicks "Reset Tampilan
     /// Grafik", so every waveform plot is told to reset its pan/zoom back
     /// to the default view; cleared once that frame has been drawn so the
@@ -45,6 +46,7 @@ impl Default for DfrApp {
             ground_ratio: 0.3,
             error_message: None,
             active_tab: ActiveTab::Grafik,
+            waveform_x_bounds: None,
             request_plot_reset: false,
         }
     }
@@ -63,9 +65,10 @@ impl DfrApp {
                 self.feeders = detect_feeders(&record);
                 self.selected_feeder = 0;
                 self.analysis_sample = record.trigger_sample_index;
+                self.waveform_x_bounds = None;
+                self.request_plot_reset = true;
                 self.record = Some(record);
                 self.error_message = None;
-                self.request_plot_reset = true;
             }
             Ok(Err(e)) => self.error_message = Some(format!("Gagal membaca format DFR: {e}")),
             Err(e) => self.error_message = Some(format!("Gagal membaca file: {e}")),
@@ -428,8 +431,14 @@ impl DfrApp {
         // "1" — milliseconds gives egui_plot enough range to lay out
         // meaningful tick marks.
         let dt_ms = 1000.0 / record.sample_rate_hz;
+        let duration_ms = record.sample_count.saturating_sub(1) as f64 * dt_ms;
         let analysis_time_ms = self.analysis_sample as f64 * dt_ms;
         let start_epoch = record.start_epoch_seconds_local;
+        let mut shared_x_bounds = if self.request_plot_reset {
+            None
+        } else {
+            self.waveform_x_bounds
+        };
 
         let to_points = |channel_name: &str| -> PlotPoints {
             let Some(channel) = record.analog(channel_name) else {
@@ -444,12 +453,6 @@ impl DfrApp {
             clock::format_time_of_day(start_epoch + mark.value / 1000.0)
         };
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&feeder.name).strong().size(18.0));
-            if ui.button("\u{27F2} Reset Tampilan Grafik").clicked() {
-                self.request_plot_reset = true;
-            }
-        });
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!("Mulai rekam: {}", clock::format_datetime(start_epoch)))
@@ -466,20 +469,41 @@ impl DfrApp {
                 .color(theme::STATUS_WARNING),
             );
         });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&feeder.name).strong().size(18.0));
+            if ui
+                .button("Zoom +")
+                .on_hover_text("Perbesar waktu semua trace")
+                .clicked()
+            {
+                let bounds = shared_x_bounds.unwrap_or([0.0, duration_ms]);
+                shared_x_bounds = Some(scale_time_bounds(bounds, 0.8, duration_ms, dt_ms));
+            }
+            if ui
+                .button("Zoom -")
+                .on_hover_text("Perkecil waktu semua trace")
+                .clicked()
+            {
+                let bounds = shared_x_bounds.unwrap_or([0.0, duration_ms]);
+                shared_x_bounds = Some(scale_time_bounds(bounds, 1.25, duration_ms, dt_ms));
+            }
+            if ui.button("\u{27F2} Reset Tampilan Grafik").clicked() {
+                self.request_plot_reset = true;
+                shared_x_bounds = None;
+            }
+        });
         ui.add_space(theme::SPACE_SM);
 
-        // All channels share one time axis and one cursor, like a
-        // multi-trace recorder view: panning/zooming or hovering any one
-        // row moves every other row together, instead of each channel
-        // having its own independent plot to wrangle.
+        // Time navigation is shared across traces; vertical scale remains
+        // independent because each phase can have a different magnitude.
         const PLOT_HEIGHT: f32 = 110.0;
-        const TIME_SYNC_GROUP: &str = "dfr_waveform_time_sync";
+        const CURSOR_SYNC_GROUP: &str = "dfr_waveform_cursor_sync";
         let do_reset = self.request_plot_reset;
+        let apply_shared_x_bounds = shared_x_bounds.is_some();
+        let mut shared_bounds_changed = false;
 
-        // `time_axis` is only `Some` for the very first row (ticks pinned
-        // to the very top of the stack) and the very last row (ticks at
-        // the very bottom) — one shared ruler for the whole block instead
-        // of every row repeating its own.
+        // Keep one shared ruler at the top of the stack, on the chart's
+        // light background so its tick labels remain legible.
         // No background/border per row and no label line above the plot —
         // the channel name is instead painted directly onto the trace's
         // own top-right corner after it's drawn (clear of the y-axis
@@ -491,13 +515,20 @@ impl DfrApp {
                          label: &str,
                          channel_name: &str,
                          color: egui::Color32,
-                         time_axis: Option<egui_plot::VPlacement>| {
+                         time_axis: Option<egui_plot::VPlacement>,
+                         shared_x_bounds: &mut Option<[f64; 2]>,
+                         shared_bounds_changed: &mut bool| {
+            let row_rect = ui.available_rect_before_wrap();
             let mut plot = Plot::new(format!("{id}_{feeder_index}"))
                 .height(PLOT_HEIGHT)
                 .show_background(true)
                 .show_axes([time_axis.is_some(), true])
-                .link_axis(TIME_SYNC_GROUP, true, false)
-                .link_cursor(TIME_SYNC_GROUP, true, false);
+                .y_axis_min_width(64.0)
+                .grid_spacing(egui::Rangef::new(14.0, 220.0))
+                .link_cursor(CURSOR_SYNC_GROUP, true, false)
+                .allow_zoom(egui::Vec2b::new(true, false))
+                .allow_drag(egui::Vec2b::new(true, false))
+                .allow_scroll(egui::Vec2b::new(true, false));
             if let Some(placement) = time_axis {
                 plot = plot
                     .x_axis_label("Waktu")
@@ -508,7 +539,21 @@ impl DfrApp {
                 plot = plot.reset();
             }
             let bounds = record.analog(channel_name).map(|c| (c.min_value, c.max_value));
+            let bounds_for_plot = if apply_shared_x_bounds {
+                *shared_x_bounds
+            } else {
+                None
+            };
             let response = plot.show(ui, |plot_ui| {
+                if let Some([x_min, x_max]) = bounds_for_plot {
+                    let current = plot_ui.plot_bounds();
+                    let min = current.min();
+                    let max = current.max();
+                    plot_ui.set_plot_bounds(PlotBounds::from_min_max(
+                        [x_min, min[1]],
+                        [x_max, max[1]],
+                    ));
+                }
                 plot_ui.line(Line::new(to_points(channel_name)).color(color).width(1.3_f32));
                 plot_ui.vline(VLine::new(analysis_time_ms).color(theme::CHART_CURSOR).width(1.5_f32));
                 // Dotted reference lines at the channel's device-calibrated
@@ -524,12 +569,28 @@ impl DfrApp {
                     );
                 }
             });
+            let visible_bounds = *response.transform.bounds();
+            if visible_bounds.is_valid_x() {
+                let next_bounds = [visible_bounds.min()[0], visible_bounds.max()[0]];
+                if *shared_x_bounds != Some(next_bounds) {
+                    *shared_bounds_changed = true;
+                    *shared_x_bounds = Some(next_bounds);
+                }
+            }
             ui.painter().text(
                 response.response.rect.right_top() + egui::vec2(-6.0, 2.0),
                 egui::Align2::RIGHT_TOP,
                 label,
                 egui::FontId::monospace(11.0),
                 color,
+            );
+            let divider_y = row_rect.top() + PLOT_HEIGHT;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(row_rect.left(), divider_y),
+                    egui::pos2(row_rect.right(), divider_y),
+                ],
+                egui::Stroke::new(1.0_f32, theme::CHART_DIVIDER),
             );
         };
 
@@ -539,18 +600,40 @@ impl DfrApp {
         // gaps, so it reads as one wrapped block rather than separate
         // pieces.
         egui::ScrollArea::vertical().show(ui, |ui| {
-            theme::card().show(ui, |ui| {
+            theme::card().fill(theme::CHART_BACKGROUND).show(ui, |ui| {
                 theme::chart_visuals(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     plot_row(
                         ui, "vr_plot", "VR (V)", &feeder.vr, theme::PHASE_R,
                         Some(egui_plot::VPlacement::Top),
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
                     );
-                    plot_row(ui, "vs_plot", "VS (V)", &feeder.vs, theme::PHASE_S, None);
-                    plot_row(ui, "vt_plot", "VT (V)", &feeder.vt, theme::PHASE_T, None);
-                    plot_row(ui, "ir_plot", "IR (A)", &feeder.ir, theme::PHASE_R, None);
-                    plot_row(ui, "is_plot", "IS (A)", &feeder.is, theme::PHASE_S, None);
-                    plot_row(ui, "it_plot", "IT (A)", &feeder.it, theme::PHASE_T, None);
+                    plot_row(
+                        ui, "vs_plot", "VS (V)", &feeder.vs, theme::PHASE_S, None,
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
+                    );
+                    plot_row(
+                        ui, "vt_plot", "VT (V)", &feeder.vt, theme::PHASE_T, None,
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
+                    );
+                    plot_row(
+                        ui, "ir_plot", "IR (A)", &feeder.ir, theme::PHASE_R, None,
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
+                    );
+                    plot_row(
+                        ui, "is_plot", "IS (A)", &feeder.is, theme::PHASE_S, None,
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
+                    );
+                    plot_row(
+                        ui, "it_plot", "IT (A)", &feeder.it, theme::PHASE_T, None,
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
+                    );
                     plot_row(
                         ui,
                         "in_plot",
@@ -558,6 +641,8 @@ impl DfrApp {
                         &feeder.ground,
                         theme::GROUND,
                         None,
+                        &mut shared_x_bounds,
+                        &mut shared_bounds_changed,
                     );
                 });
             });
@@ -565,6 +650,10 @@ impl DfrApp {
 
         if do_reset {
             self.request_plot_reset = false;
+        }
+        self.waveform_x_bounds = shared_x_bounds;
+        if shared_bounds_changed {
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -614,6 +703,20 @@ fn section_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut e
         ui.add_space(theme::SPACE_XS);
         add_contents(ui);
     });
+}
+
+fn scale_time_bounds(
+    bounds: [f64; 2],
+    span_factor: f64,
+    duration_ms: f64,
+    sample_interval_ms: f64,
+) -> [f64; 2] {
+    let min_span = (sample_interval_ms * 4.0).max(f64::EPSILON);
+    let max_span = (duration_ms.max(min_span) * 1.1).max(min_span);
+    let current_span = (bounds[1] - bounds[0]).abs().max(min_span);
+    let next_span = (current_span * span_factor).clamp(min_span, max_span);
+    let center = (bounds[0] + bounds[1]) / 2.0;
+    [center - next_span / 2.0, center + next_span / 2.0]
 }
 
 /// Caps the number of points handed to the plotting widget so large

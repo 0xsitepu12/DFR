@@ -8,7 +8,7 @@ pub enum FormatError {
     UnexpectedArchiveLayout { xml_count: usize, dat_count: usize },
     #[error("xml parse error: {0}")]
     Xml(String),
-    #[error("dat file size {actual} does not match expected {expected} bytes ({channels} channels x {samples} samples x 4 bytes)")]
+    #[error("dat file is too small: {actual} bytes, expected at least {expected} bytes ({channels} channels x {samples} samples x 4 bytes)")]
     DatSizeMismatch {
         actual: usize,
         expected: usize,

@@ -44,6 +44,7 @@ pub const CHART_BACKGROUND: Color32 = Color32::from_rgb(0xFB, 0xFC, 0xFD);
 pub const CHART_TEXT: Color32 = Color32::from_rgb(0x33, 0x41, 0x55);
 pub const CHART_LIMIT_LINE: Color32 = Color32::from_rgb(0xB0, 0xB8, 0xC4);
 pub const CHART_CURSOR: Color32 = Color32::from_rgb(0xE1, 0x1D, 0x48);
+pub const CHART_DIVIDER: Color32 = Color32::from_rgb(0xD6, 0xDE, 0xE8);
 
 // --- Spacing scale (dense dashboard: 8-32px) ------------------------------
 

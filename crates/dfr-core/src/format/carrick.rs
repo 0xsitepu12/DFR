@@ -75,7 +75,7 @@ fn build_recording(header: &CarrickData, dat: &[u8]) -> Result<Recording, Format
     let total_blocks = analog_count + digital_block_count;
 
     let expected_bytes = total_blocks * sample_count * 4;
-    if dat.len() != expected_bytes {
+    if dat.len() < expected_bytes {
         return Err(FormatError::DatSizeMismatch {
             actual: dat.len(),
             expected: expected_bytes,
@@ -226,4 +226,48 @@ struct AnalogChannelXml {
 struct DigitalChannelXml {
     channel_number: u32,
     channel_name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_recording, AnalogChannelXml, CarrickData, ChannelDescriptions, DataDescriptor,
+        DeviceDescriptors, DfrRecordDataHeader,
+    };
+
+    #[test]
+    fn accepts_record_with_trailing_dat_bytes() {
+        let header = CarrickData {
+            device_descriptors: DeviceDescriptors {
+                device_descriptor: Vec::new(),
+            },
+            dfr_record_data_header: DfrRecordDataHeader {
+                sample_rate_in_hz: 50.0,
+                total_number_of_samples: 1,
+                start_time_seconds: 0,
+                start_time_seconds_local: 0,
+                start_time_micro_seconds: 0,
+                trigger_time_seconds: 0,
+                trigger_time_micro_seconds: 0,
+                data_descriptor: DataDescriptor {
+                    channel_descriptions: ChannelDescriptions {
+                        analog_channel: vec![AnalogChannelXml {
+                            channel_name: "VR TEST".to_string(),
+                            channel_unit: "V".to_string(),
+                            min_value: -10.0,
+                            max_value: 10.0,
+                        }],
+                        digital_channel_count: 0,
+                        digital_channel: Vec::new(),
+                    },
+                },
+            },
+        };
+        let mut dat = 3.5_f32.to_le_bytes().to_vec();
+        dat.extend_from_slice(&[0xAA; 40]);
+
+        let recording = build_recording(&header, &dat).expect("record should parse");
+
+        assert_eq!(recording.analog_channels[0].samples, [3.5]);
+    }
 }
