@@ -1,8 +1,8 @@
 //! Fault-type classification from phase and ground current magnitudes.
 //!
 //! This looks only at how far each current channel rises above its normal
-//! load level at the moment of interest — it does not need line parameters,
-//! unlike fault location in [`super::locate`].
+//! load level over one cycle before the sample of interest — it does not need
+//! line parameters, unlike fault location in [`super::locate`].
 
 use super::phasor::one_cycle_phasor;
 use super::Phase;
@@ -11,6 +11,8 @@ use super::Phase;
 pub enum FaultType {
     /// No current channel rose above the excitation threshold.
     None,
+    /// One phase current rose above threshold without neutral/ground current.
+    SinglePhase(Phase),
     SinglePhaseToGround(Phase),
     PhaseToPhase(Phase, Phase),
     DoublePhaseToGround(Phase, Phase),
@@ -22,6 +24,9 @@ impl std::fmt::Display for FaultType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FaultType::None => write!(f, "Tidak ada gangguan"),
+            FaultType::SinglePhase(p) => {
+                write!(f, "Fasa {p} saja (arus tanah di bawah ambang)")
+            }
             FaultType::SinglePhaseToGround(p) => write!(f, "{p}-Tanah (1 fasa ke tanah)"),
             FaultType::PhaseToPhase(a, b) => write!(f, "{a}-{b} (antar fasa)"),
             FaultType::DoublePhaseToGround(a, b) => write!(f, "{a}-{b}-Tanah (2 fasa ke tanah)"),
@@ -77,10 +82,60 @@ pub fn classify(
 
     match involved_phases.as_slice() {
         [] => FaultType::None,
-        [p] => FaultType::SinglePhaseToGround(*p),
+        [p] if ground_involved => FaultType::SinglePhaseToGround(*p),
+        [p] => FaultType::SinglePhase(*p),
         [a, b] if ground_involved => FaultType::DoublePhaseToGround(*a, *b),
         [a, b] => FaultType::PhaseToPhase(*a, *b),
         [..] if ground_involved => FaultType::ThreePhaseToGround,
         [..] => FaultType::ThreePhase,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sinusoid(amplitude: f32, samples: usize) -> Vec<f32> {
+        (0..samples)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / 20.0;
+                amplitude * angle.cos() as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_excited_phase_without_ground_current_is_not_labeled_ground_fault() {
+        let phase = sinusoid(1000.0, 40);
+        let zero = vec![0.0; 40];
+        let currents = PhaseCurrents {
+            ir: &phase,
+            is: &zero,
+            it: &zero,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            classify(&currents, 1000.0, 50.0, 39, 500.0, 1.5, 0.3),
+            FaultType::SinglePhase(Phase::R)
+        );
+    }
+
+    #[test]
+    fn one_excited_phase_with_ground_current_is_labeled_ground_fault() {
+        let phase = sinusoid(1000.0, 40);
+        let ground = sinusoid(200.0, 40);
+        let zero = vec![0.0; 40];
+        let currents = PhaseCurrents {
+            ir: &phase,
+            is: &zero,
+            it: &zero,
+            ground: &ground,
+        };
+
+        assert_eq!(
+            classify(&currents, 1000.0, 50.0, 39, 500.0, 1.5, 0.3),
+            FaultType::SinglePhaseToGround(Phase::R)
+        );
     }
 }

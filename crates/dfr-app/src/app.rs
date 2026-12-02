@@ -1,12 +1,12 @@
 use dfr_core::analysis::classify::{classify, FaultType, PhaseCurrents};
-use dfr_core::analysis::locate::{locate, FaultLoopInputs};
+use dfr_core::analysis::locate::{locate, FaultLoopInputs, LocateError};
 use dfr_core::model::AnalogChannel;
 use dfr_core::Recording;
 use egui::RichText;
 use egui_plot::{HLine, Line, LineStyle, Plot, PlotBounds, PlotPoints, VLine};
 
 use crate::clock;
-use crate::feeder::{detect_feeders, Feeder};
+use crate::feeder::{detect_feeders, incomplete_feeders, Feeder};
 use crate::line_params::LineParamsInput;
 use crate::theme;
 
@@ -14,6 +14,17 @@ use crate::theme;
 enum ActiveTab {
     Grafik,
     Analisis,
+}
+
+#[derive(Clone, Copy)]
+enum UiIcon {
+    Feeder,
+    Parameters,
+    Thresholds,
+    Analysis,
+    Classification,
+    Location,
+    Info,
 }
 
 pub struct DfrApp {
@@ -181,103 +192,215 @@ impl DfrApp {
     /// what the engineer actually came here to read.
     fn controls_panel(&mut self, ui: &mut egui::Ui, record: &Recording) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.columns(3, |columns| {
-                section_card(&mut columns[0], "Feeder", |ui| {
-                    if self.feeders.is_empty() {
-                        ui.label(
-                            RichText::new("Tidak ada feeder yang terdeteksi dari nama channel.")
-                                .color(theme::MUTED_FOREGROUND),
-                        );
-                        return;
-                    }
-                    let previous_feeder = self.selected_feeder;
-                    egui::ComboBox::from_id_salt("feeder_select")
-                        .width(ui.available_width())
-                        .selected_text(
-                            self.current_feeder()
-                                .map(|f| f.name.clone())
-                                .unwrap_or_default(),
-                        )
-                        .show_ui(ui, |ui| {
-                            for (i, feeder) in self.feeders.iter().enumerate() {
-                                ui.selectable_value(&mut self.selected_feeder, i, &feeder.name);
-                            }
-                        });
-                    if self.selected_feeder != previous_feeder {
-                        // Otherwise the waveform plots would keep the
-                        // previous feeder's pan/zoom and y-scale, which
-                        // reads as broken since the new data rarely shares
-                        // the old one's range.
-                        self.request_plot_reset = true;
-                    }
+            let content_width = ui.available_width();
+            if ui.available_width() < 900.0 {
+                self.feeder_section(ui, record);
+                ui.add_space(theme::SPACE_SM);
+                self.line_params_section(ui);
+                ui.add_space(theme::SPACE_SM);
+                self.classification_thresholds_section(ui);
+            } else {
+                ui.columns(3, |columns| {
+                    self.feeder_section(&mut columns[0], record);
+                    self.line_params_section(&mut columns[1]);
+                    self.classification_thresholds_section(&mut columns[2]);
                 });
+            }
 
-                section_card(&mut columns[1], "Parameter Saluran", |ui| {
-                    ui.add(
-                        egui::Slider::new(&mut self.line_params.length_km, 1.0..=400.0)
-                            .text("Panjang (km)"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.line_params.x1_ohm_per_km, 0.1..=1.0)
-                            .text("X1 (ohm/km)"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.line_params.nominal_current_amps, 10.0..=3000.0)
-                            .text("Arus nominal (A)"),
-                    );
-                });
-
-                section_card(&mut columns[2], "Ambang Klasifikasi", |ui| {
-                    ui.add(
-                        egui::Slider::new(&mut self.excitation_ratio, 1.1..=5.0)
-                            .text("Rasio arus fasa"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.ground_ratio, 0.05..=2.0)
-                            .text("Rasio arus tanah"),
-                    );
-                });
-            });
-
+            ui.set_width(content_width);
             ui.add_space(theme::SPACE_MD);
-            section_card(ui, "Titik Analisis", |ui| {
-                ui.add(
-                    egui::Slider::new(
-                        &mut self.analysis_sample,
-                        0..=record.sample_count.saturating_sub(1),
-                    )
-                    .text("Indeks sampel"),
-                );
-                ui.horizontal(|ui| {
+            section_card(
+                ui,
+                "Titik Analisis",
+                UiIcon::Analysis,
+                theme::ACCENT_BLUE,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Indeks sampel");
+                        let slider_width = (ui.available_width() - 112.0).max(80.0);
+                        ui.add_sized(
+                            egui::vec2(slider_width, ui.spacing().interact_size.y),
+                            egui::Slider::new(
+                                &mut self.analysis_sample,
+                                0..=record.sample_count.saturating_sub(1),
+                            )
+                            .show_value(false),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut self.analysis_sample)
+                                .range(0..=record.sample_count.saturating_sub(1)),
+                        );
+                    });
                     ui.label(
-                        RichText::new(format!(
-                            "t = {:.4} s  (trigger @ {:.4} s)",
-                            self.analysis_sample as f64 / record.sample_rate_hz,
-                            record.trigger_sample_index as f64 / record.sample_rate_hz
-                        ))
-                        .monospace()
+                        RichText::new(
+                            "Magnitudo dihitung pada jendela satu siklus yang berakhir di sampel ini.",
+                        )
+                        .small()
                         .color(theme::MUTED_FOREGROUND),
                     );
-                    ui.add_space(theme::SPACE_MD);
-                    ui.label(
-                        RichText::new(clock::format_datetime(
-                            record.epoch_seconds_local_at(self.analysis_sample),
-                        ))
-                        .monospace()
-                        .color(theme::FOREGROUND),
-                    );
-                    if ui.button("Lompat ke titik trigger").clicked() {
-                        self.analysis_sample = record.trigger_sample_index;
-                    }
-                });
-            });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "t = {:.4} s  (trigger @ {:.4} s)",
+                                self.analysis_sample as f64 / record.sample_rate_hz,
+                                record.trigger_sample_index as f64 / record.sample_rate_hz
+                            ))
+                            .monospace()
+                            .color(theme::MUTED_FOREGROUND),
+                        );
+                        ui.add_space(theme::SPACE_MD);
+                        ui.label(
+                            RichText::new(clock::format_datetime(
+                                record.epoch_seconds_local_at(self.analysis_sample),
+                            ))
+                            .monospace()
+                            .color(theme::FOREGROUND),
+                        );
+                        if ui.button("Lompat ke titik trigger").clicked() {
+                            self.analysis_sample = record.trigger_sample_index;
+                        }
+                    });
+                },
+            );
 
             ui.add_space(theme::SPACE_MD);
-            ui.columns(2, |columns| {
-                self.classification_card(&mut columns[0], record);
-                self.location_card(&mut columns[1], record);
-            });
+            if self.current_feeder().is_none() {
+                section_card(
+                    ui,
+                    "Hasil analisis",
+                    UiIcon::Info,
+                    theme::ACCENT_BLUE,
+                    |ui| {
+                        ui.label(
+                            RichText::new(
+                                "Hasil belum tersedia. Pastikan rekaman memiliki channel VR/VS/VT, \
+                                 IR/IS/IT, dan IN dengan nama feeder yang konsisten.",
+                            )
+                            .color(theme::MUTED_FOREGROUND),
+                        );
+                    },
+                );
+            } else if ui.available_width() < 760.0 {
+                self.classification_card(ui, record);
+                ui.add_space(theme::SPACE_SM);
+                self.location_card(ui, record);
+            } else {
+                ui.columns(2, |columns| {
+                    self.classification_card(&mut columns[0], record);
+                    self.location_card(&mut columns[1], record);
+                });
+            }
         });
+    }
+
+    fn feeder_section(&mut self, ui: &mut egui::Ui, record: &Recording) {
+        settings_section_card(ui, "Feeder", UiIcon::Feeder, theme::ACCENT_BLUE, |ui| {
+            if self.feeders.is_empty() {
+                let incomplete = incomplete_feeders(record);
+                if incomplete.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Feeder tidak terdeteksi. Gunakan channel VR, VS, VT, IR, IS, IT, \
+                             dan IN dengan nama feeder yang sama.",
+                        )
+                        .color(theme::MUTED_FOREGROUND),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Feeder belum lengkap; channel yang kurang:")
+                            .color(theme::MUTED_FOREGROUND),
+                    );
+                    for (name, missing) in incomplete {
+                        ui.label(format!("{name}: {}", missing.join(", ")));
+                    }
+                }
+                return;
+            }
+            let previous_feeder = self.selected_feeder;
+            egui::ComboBox::from_id_salt("feeder_select")
+                .width(ui.available_width())
+                .selected_text(
+                    self.current_feeder()
+                        .map(|f| f.name.clone())
+                        .unwrap_or_default(),
+                )
+                .show_ui(ui, |ui| {
+                    for (i, feeder) in self.feeders.iter().enumerate() {
+                        ui.selectable_value(&mut self.selected_feeder, i, &feeder.name);
+                    }
+                });
+            if self.selected_feeder != previous_feeder {
+                self.request_plot_reset = true;
+            }
+        });
+    }
+
+    fn line_params_section(&mut self, ui: &mut egui::Ui) {
+        settings_section_card(
+            ui,
+            "Parameter Saluran",
+            UiIcon::Parameters,
+            theme::ACCENT_BLUE,
+            |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.line_params.length_km, 1.0..=400.0)
+                        .text("Panjang (km)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.line_params.x1_ohm_per_km, 0.1..=1.0)
+                        .text("X1 (ohm/km)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.line_params.nominal_current_amps, 10.0..=3000.0)
+                        .text("Arus nominal (A)"),
+                );
+                ui.label(
+                    RichText::new(
+                        "Nilai awal contoh, bukan dari rekaman. Cocokkan dengan data feeder; \
+                         arus nominal menjadi dasar klasifikasi.",
+                    )
+                    .small()
+                    .color(theme::MUTED_FOREGROUND),
+                );
+            },
+        );
+    }
+
+    fn classification_thresholds_section(&mut self, ui: &mut egui::Ui) {
+        let phase_threshold = self.line_params.nominal_current_amps * self.excitation_ratio;
+        let ground_threshold = self.line_params.nominal_current_amps * self.ground_ratio;
+        settings_section_card(
+            ui,
+            "Ambang Klasifikasi",
+            UiIcon::Thresholds,
+            theme::ACCENT_BLUE,
+            |ui| {
+                ui.label(
+                    RichText::new(
+                        "Magnitudo satu siklus dibandingkan dengan arus nominal × rasio.",
+                    )
+                    .small()
+                    .color(theme::MUTED_FOREGROUND),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.excitation_ratio, 1.1..=5.0)
+                        .text("Rasio arus fasa"),
+                )
+                .on_hover_text("Ambang fasa = arus nominal × rasio fasa.");
+                ui.add(
+                    egui::Slider::new(&mut self.ground_ratio, 0.05..=2.0).text("Rasio arus tanah"),
+                )
+                .on_hover_text("Ambang tanah = arus nominal × rasio tanah.");
+                ui.label(
+                    RichText::new(format!(
+                        "Ambang: fasa {phase_threshold:.0} A · tanah {ground_threshold:.0} A"
+                    ))
+                    .small()
+                    .monospace()
+                    .color(theme::MUTED_FOREGROUND),
+                );
+            },
+        );
     }
 
     fn classification_card(&self, ui: &mut egui::Ui, record: &Recording) {
@@ -308,14 +431,24 @@ impl DfrApp {
         );
 
         let (status_color, severity_label) = fault_severity(&fault_type);
-        theme::status_card(status_color).show(ui, |ui| {
+        status_result_card(ui, status_color, UiIcon::Classification, |ui| {
             ui.horizontal(|ui| {
                 theme::status_dot(ui, status_color);
                 ui.label(RichText::new("Klasifikasi Gangguan").strong());
             });
             ui.add_space(theme::SPACE_XS);
-            ui.label(RichText::new(format!("{fault_type}")).size(16.0).strong());
+            ui.label(RichText::new(format!("{fault_type}")).size(28.0).strong());
             ui.label(RichText::new(severity_label).color(theme::MUTED_FOREGROUND));
+            ui.add_space(theme::SPACE_SM);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui_icon(ui, UiIcon::Info, theme::MUTED_FOREGROUND, 18.0);
+                ui.label(
+                    RichText::new("Indikasi berbasis ambang arus; bukan keputusan proteksi.")
+                        .small()
+                        .color(theme::MUTED_FOREGROUND),
+                );
+            });
         });
     }
 
@@ -367,7 +500,7 @@ impl DfrApp {
             Ok(_) => theme::STATUS_OK,
             Err(_) => theme::MUTED_FOREGROUND,
         };
-        theme::status_card(location_color).show(ui, |ui| {
+        status_result_card(ui, theme::ACCENT_BLUE, UiIcon::Location, |ui| {
             ui.horizontal(|ui| {
                 theme::status_dot(ui, location_color);
                 ui.label(RichText::new("Lokasi Gangguan (estimasi)").strong());
@@ -378,7 +511,7 @@ impl DfrApp {
                     ui.label(
                         RichText::new(format!("{:.2} km", result.distance_km))
                             .monospace()
-                            .size(20.0)
+                            .size(32.0)
                             .strong(),
                     );
                     ui.label(
@@ -398,18 +531,43 @@ impl DfrApp {
                     }
                 }
                 Err(e) => {
-                    ui.label(RichText::new(format!("Tidak dapat dihitung: {e}")).color(theme::MUTED_FOREGROUND));
+                    let message = match e {
+                        LocateError::NoFault => {
+                            "Tidak ada gangguan terdeteksi pada titik sampel ini."
+                        }
+                        LocateError::InsufficientSamples => {
+                            "Sampel sebelum titik ini belum cukup untuk analisis satu siklus."
+                        }
+                        LocateError::UnconfirmedFaultLoop => {
+                            "Estimasi lokasi belum tersedia karena arus tanah tidak melewati \
+                             ambang."
+                        }
+                    };
+                    ui.label(RichText::new(message).color(theme::MUTED_FOREGROUND));
                 }
             }
-            ui.add_space(theme::SPACE_XS);
             ui.label(
-                RichText::new(
-                    "Metode reaktansi satu-sisi, tanpa kompensasi urutan-nol. \
-                     Perkiraan awal, bukan angka final.",
-                )
+                RichText::new(format!(
+                    "Parameter: L = {:.1} km · X1 = {:.2} ohm/km",
+                    self.line_params.length_km, self.line_params.x1_ohm_per_km
+                ))
                 .small()
+                .monospace()
                 .color(theme::MUTED_FOREGROUND),
             );
+            ui.add_space(theme::SPACE_SM);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui_icon(ui, UiIcon::Info, theme::MUTED_FOREGROUND, 18.0);
+                ui.label(
+                    RichText::new(
+                        "Metode reaktansi satu-sisi, tanpa kompensasi urutan-nol. \
+                         Perkiraan awal, bukan angka final.",
+                    )
+                    .small()
+                    .color(theme::MUTED_FOREGROUND),
+                );
+            });
         });
     }
 
@@ -663,16 +821,26 @@ impl DfrApp {
 /// shown alongside it).
 fn fault_severity(fault_type: &FaultType) -> (egui::Color32, &'static str) {
     match fault_type {
-        FaultType::None => (theme::STATUS_OK, "Normal \u{2014} tidak ada indikasi gangguan"),
-        FaultType::SinglePhaseToGround(_) => {
-            (theme::STATUS_WARNING, "Gangguan terdeteksi \u{2014} 1 fasa ke tanah")
-        }
-        FaultType::PhaseToPhase(_, _) => {
-            (theme::STATUS_WARNING, "Gangguan terdeteksi \u{2014} antar fasa")
-        }
-        FaultType::DoublePhaseToGround(_, _) => {
-            (theme::STATUS_DANGER, "Gangguan berat \u{2014} 2 fasa ke tanah")
-        }
+        FaultType::None => (
+            theme::STATUS_OK,
+            "Normal \u{2014} tidak ada indikasi gangguan",
+        ),
+        FaultType::SinglePhase(_) => (
+            theme::STATUS_WARNING,
+            "Arus satu fasa melewati ambang; gangguan tanah belum terkonfirmasi",
+        ),
+        FaultType::SinglePhaseToGround(_) => (
+            theme::STATUS_WARNING,
+            "Gangguan terdeteksi \u{2014} 1 fasa ke tanah",
+        ),
+        FaultType::PhaseToPhase(_, _) => (
+            theme::STATUS_WARNING,
+            "Gangguan terdeteksi \u{2014} antar fasa",
+        ),
+        FaultType::DoublePhaseToGround(_, _) => (
+            theme::STATUS_DANGER,
+            "Gangguan berat \u{2014} 2 fasa ke tanah",
+        ),
         FaultType::ThreePhase | FaultType::ThreePhaseToGround => {
             (theme::STATUS_DANGER, "Gangguan berat \u{2014} 3 fasa")
         }
@@ -697,12 +865,154 @@ fn tab_button(ui: &mut egui::Ui, active: &mut ActiveTab, tab: ActiveTab, label: 
 
 /// A titled card wrapping a group of related controls, so the analysis tab
 /// reads as distinct sections instead of one long stack of widgets.
-fn section_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
+fn section_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    icon: UiIcon,
+    icon_color: egui::Color32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
     theme::card().show(ui, |ui| {
-        ui.label(RichText::new(title).strong().color(theme::FOREGROUND));
-        ui.add_space(theme::SPACE_XS);
-        add_contents(ui);
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui_icon(ui, icon, icon_color, 32.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .strong()
+                        .size(18.0)
+                        .color(theme::FOREGROUND),
+                );
+                ui.add_space(theme::SPACE_XS);
+                add_contents(ui);
+            });
+        });
     });
+}
+
+fn settings_section_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    icon: UiIcon,
+    icon_color: egui::Color32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    theme::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui_icon(ui, icon, icon_color, 44.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .strong()
+                        .size(17.0)
+                        .color(theme::FOREGROUND),
+                );
+                ui.add_space(theme::SPACE_SM);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 132.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    add_contents,
+                );
+            });
+        });
+    });
+}
+
+fn status_result_card(
+    ui: &mut egui::Ui,
+    color: egui::Color32,
+    icon: UiIcon,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    theme::status_card(color).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui_icon(ui, icon, color, 48.0);
+            ui.add_space(theme::SPACE_SM);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 160.0),
+                egui::Layout::top_down(egui::Align::Min),
+                add_contents,
+            );
+        });
+    });
+}
+
+fn ui_icon(ui: &mut egui::Ui, icon: UiIcon, color: egui::Color32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let scale = size / 40.0;
+    let point = |x: f32, y: f32| egui::pos2(rect.left() + x * scale, rect.top() + y * scale);
+    let stroke = egui::Stroke::new(2.4 * scale, color);
+
+    match icon {
+        UiIcon::Feeder => {
+            let top = point(20.0, 3.0);
+            let left = point(8.0, 37.0);
+            let right = point(32.0, 37.0);
+            painter.line_segment([top, left], stroke);
+            painter.line_segment([top, right], stroke);
+            painter.line_segment([top, point(20.0, 37.0)], stroke);
+            for y in [12.0, 20.0, 28.0] {
+                let half_width = (y - 3.0) * 0.55;
+                let center = point(20.0, y);
+                painter.line_segment(
+                    [point(20.0 - half_width, y), point(20.0 + half_width, y)],
+                    stroke,
+                );
+                painter.line_segment([point(20.0 - half_width, y), center], stroke);
+                painter.line_segment([center, point(20.0 + half_width, y)], stroke);
+            }
+            painter.line_segment([point(5.0, 17.0), point(35.0, 17.0)], stroke);
+            painter.line_segment([point(10.0, 25.0), point(30.0, 25.0)], stroke);
+        }
+        UiIcon::Parameters => {
+            for (y, x) in [(10.0, 13.0), (20.0, 27.0), (30.0, 17.0)] {
+                painter.line_segment([point(5.0, y), point(35.0, y)], stroke);
+                painter.circle_filled(point(x, y), 3.6 * scale, theme::CARD);
+                painter.circle_stroke(point(x, y), 3.6 * scale, stroke);
+            }
+        }
+        UiIcon::Thresholds => {
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    point(20.0, 3.0),
+                    point(33.0, 9.0),
+                    point(31.0, 24.0),
+                    point(20.0, 37.0),
+                    point(9.0, 24.0),
+                    point(7.0, 9.0),
+                ],
+                stroke,
+            ));
+            painter.line_segment([point(14.0, 20.0), point(18.0, 24.0)], stroke);
+            painter.line_segment([point(18.0, 24.0), point(27.0, 15.0)], stroke);
+        }
+        UiIcon::Analysis => {
+            for (x, height) in [(7.0, 15.0), (17.0, 25.0), (27.0, 34.0)] {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(point(x, 37.0 - height), point(x + 7.0, 37.0)),
+                    egui::Rounding::same(2.0 * scale),
+                    color,
+                );
+            }
+        }
+        UiIcon::Classification => {
+            painter.circle_stroke(point(20.0, 20.0), 16.0 * scale, stroke);
+            painter.line_segment([point(11.0, 20.0), point(17.0, 26.0)], stroke);
+            painter.line_segment([point(17.0, 26.0), point(29.0, 13.0)], stroke);
+        }
+        UiIcon::Location => {
+            painter.circle_stroke(point(20.0, 15.0), 10.0 * scale, stroke);
+            painter.line_segment([point(11.0, 21.0), point(20.0, 37.0)], stroke);
+            painter.line_segment([point(20.0, 37.0), point(29.0, 21.0)], stroke);
+        }
+        UiIcon::Info => {
+            painter.circle_stroke(point(20.0, 20.0), 16.0 * scale, stroke);
+            painter.circle_filled(point(20.0, 12.0), 1.8 * scale, color);
+            painter.line_segment([point(20.0, 18.0), point(20.0, 29.0)], stroke);
+        }
+    }
 }
 
 fn scale_time_bounds(

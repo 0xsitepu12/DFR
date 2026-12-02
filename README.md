@@ -85,8 +85,10 @@ variasi skema yang belum tercakup.
 
 ## Keterbatasan analisis saat ini
 
-- **Klasifikasi gangguan** (`analysis::classify`) memakai ambang batas sederhana (rasio arus
-  fasa/tanah terhadap arus nominal) pada satu titik waktu, bukan algoritma proteksi penuh.
+- **Klasifikasi gangguan** (`analysis::classify`) memakai ambang sederhana (rasio arus
+  fasa/tanah terhadap arus nominal) pada magnitudo satu siklus. Satu fasa yang melewati
+  ambang tanpa arus tanah yang terkonfirmasi tidak langsung dilabeli sebagai gangguan tanah;
+  ini bukan algoritma proteksi penuh.
 - **Lokasi gangguan** (`analysis::locate`) memakai metode reaktansi satu-sisi tanpa faktor
   kompensasi urutan-nol (k0). Hasilnya adalah estimasi awal untuk mempersempit area
   pencarian di lapangan, bukan angka final — terutama untuk gangguan yang melibatkan tanah.

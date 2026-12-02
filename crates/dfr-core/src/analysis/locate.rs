@@ -46,6 +46,8 @@ pub enum LocateError {
     InsufficientSamples,
     #[error("fault type has no current/voltage involvement to locate (FaultType::None)")]
     NoFault,
+    #[error("single-phase current is elevated without ground current; fault loop is unconfirmed")]
+    UnconfirmedFaultLoop,
 }
 
 pub fn locate(
@@ -76,6 +78,7 @@ pub fn locate(
 
     let (v_loop, i_loop) = match fault_type {
         FaultType::None => return Err(LocateError::NoFault),
+        FaultType::SinglePhase(_) => return Err(LocateError::UnconfirmedFaultLoop),
         FaultType::SinglePhaseToGround(p) => (voltage_of(*p), current_of(*p)),
         FaultType::ThreePhase | FaultType::ThreePhaseToGround => {
             (voltage_of(Phase::R), current_of(Phase::R))
@@ -92,6 +95,37 @@ pub fn locate(
     };
 
     finish(phasor_of(v_loop), phasor_of(i_loop), line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn does_not_estimate_location_for_unconfirmed_single_phase_fault_loop() {
+        let empty = [];
+        let inputs = FaultLoopInputs {
+            vr: &empty,
+            vs: &empty,
+            vt: &empty,
+            ir: &empty,
+            is: &empty,
+            it: &empty,
+        };
+        let result = locate(
+            &FaultType::SinglePhase(Phase::R),
+            &inputs,
+            1000.0,
+            50.0,
+            39,
+            &LineParameters {
+                length_km: 100.0,
+                x1_ohm_per_km: 0.4,
+            },
+        );
+
+        assert!(matches!(result, Err(LocateError::UnconfirmedFaultLoop)));
+    }
 }
 
 fn finish(

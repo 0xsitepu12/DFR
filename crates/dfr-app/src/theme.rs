@@ -20,6 +20,7 @@ pub const MUTED_FOREGROUND: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
 pub const STATUS_OK: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
 pub const STATUS_WARNING: Color32 = Color32::from_rgb(0xD9, 0x7A, 0x06);
 pub const STATUS_DANGER: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
+pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0x1B, 0x9B, 0xF5);
 
 // --- Phase colors (waveform plots) ---------------------------------------
 //
@@ -87,25 +88,29 @@ pub fn apply(ctx: &egui::Context) {
 pub fn card() -> egui::Frame {
     egui::Frame::none()
         .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER))
+        .stroke(Stroke::new(1.0_f32, blend(BORDER, ACCENT_BLUE, 0.22)))
         .rounding(Rounding::same(CARD_ROUNDING))
         .inner_margin(SPACE_MD)
 }
 
-/// Same as [`card`] but with a colored left accent bar, for status/alert
-/// results (fault classification, location estimate) where the color needs
-/// to draw the eye before the text is read.
+/// A lightly tinted result card with a semantic border color.
 pub fn status_card(accent: Color32) -> egui::Frame {
     egui::Frame::none()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER))
+        .fill(blend(CARD, accent, 0.14))
+        .stroke(Stroke::new(1.0_f32, blend(BORDER, accent, 0.48)))
         .rounding(Rounding::same(CARD_ROUNDING))
         .inner_margin(SPACE_MD)
-        .outer_margin(egui::Margin {
-            left: 0.0,
-            ..Default::default()
-        })
-        .stroke(Stroke::new(2.0_f32, accent))
+}
+
+fn blend(base: Color32, accent: Color32, amount: f32) -> Color32 {
+    let mix = |start: u8, end: u8| {
+        (start as f32 * (1.0 - amount) + end as f32 * amount).round() as u8
+    };
+    Color32::from_rgb(
+        mix(base.r(), accent.r()),
+        mix(base.g(), accent.g()),
+        mix(base.b(), accent.b()),
+    )
 }
 
 /// A small filled circle used as a status dot. Always pair it with a text
