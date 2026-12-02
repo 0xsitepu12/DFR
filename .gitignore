@@ -1,0 +1,11 @@
+/target
+/.claude
+/extracted
+
+# Real DFR station recordings (confidential substation data) — kept local only.
+*.cdf
+*.cdf.zip
+*.jpeg
+*.jpg
+*.png
+crates/dfr-core/tests/fixtures/*.zip

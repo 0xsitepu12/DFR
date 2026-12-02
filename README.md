@@ -1,0 +1,101 @@
+# DFR Analisis
+
+Aplikasi desktop ringan (Rust + [egui](https://github.com/emilk/egui)) untuk membaca rekaman
+**Digital Fault Recorder (DFR)** gangguan transmisi, menampilkan waveform, dan memberi
+estimasi awal jenis & lokasi gangguan.
+
+## Struktur workspace
+
+```
+DFR/
+├── Cargo.toml              # workspace root
+└── crates/
+    ├── dfr-core/           # library murni: parsing format + analisis, tanpa dependensi GUI
+    │   ├── src/
+    │   │   ├── model.rs            # domain model: Recording, AnalogChannel, DigitalChannel
+    │   │   ├── format/
+    │   │   │   ├── mod.rs          # FormatError
+    │   │   │   └── carrick.rs      # parser format "Carrick / iQ-Plus" (.cdf.zip)
+    │   │   └── analysis/
+    │   │       ├── phasor.rs       # estimasi phasor fundamental (DFT satu-siklus)
+    │   │       ├── classify.rs     # klasifikasi jenis gangguan dari arus
+    │   │       └── locate.rs       # estimasi lokasi gangguan (metode reaktansi)
+    │   └── tests/
+    │       ├── fixtures/sample.zip # contoh rekaman DFR asli (gitignored, lokal saja — lihat catatan di bawah)
+    │       └── parse_carrick.rs
+    └── dfr-app/            # binary GUI (eframe/egui)
+        └── src/
+            ├── main.rs
+            ├── app.rs           # state aplikasi + layout panel
+            ├── feeder.rs        # pengelompokan channel analog per feeder
+            └── line_params.rs   # parameter saluran yang diisi pengguna
+```
+
+Pemisahan `dfr-core` / `dfr-app` sengaja dibuat: semua logika parsing dan analisis bisa
+diuji dan dipakai ulang (misal untuk CLI atau batch processing) tanpa menyeret dependensi GUI.
+
+## Menjalankan
+
+```powershell
+cargo run -p dfr-app --release
+```
+
+Build pertama kali akan lama (compile dependency GUI seperti wgpu/egui). Build berikutnya
+jauh lebih cepat karena sudah di-cache.
+
+### Menjalankan test
+
+```powershell
+cargo test -p dfr-core
+```
+
+Test `parse_carrick.rs` memverifikasi parser terhadap satu file DFR asli. File itu berisi
+data gangguan nyata milik satu gardu induk PLN, jadi **sengaja tidak di-commit** ke repo
+publik ini (lihat `.gitignore`). Untuk menjalankan test ini secara lokal, taruh file rekaman
+`.cdf.zip` Anda sendiri di `crates/dfr-core/tests/fixtures/sample.zip` — tanpa file itu, test
+ini akan gagal dengan "fixture should exist" dan bisa diabaikan.
+
+## Prasyarat toolchain (Windows)
+
+Proyek ini menghindari Visual Studio Build Tools yang berat dengan memakai Rust toolchain
+GNU (`x86_64-pc-windows-gnu`) + [MinGW-w64 WinLibs](https://winlibs.com/) sebagai linker,
+alih-alih toolchain MSVC.
+
+- Rust: diinstal via [rustup](https://rustup.rs), default host `x86_64-pc-windows-gnu`
+- MinGW-w64: `winget install BrechtSanders.WinLibs.POSIX.UCRT` (menyediakan `gcc`, `ld`, `dlltool`)
+
+Keduanya hanya perlu diinstal sekali di komputer development.
+
+## Format file yang didukung
+
+Vendor iQ-Plus/IDM Plus menyebut rekamannya `.cdf`, dikemas sebagai `.zip` berisi:
+
+- satu `.xml` (skema `CarrickData`) — metadata stasiun, daftar channel, sampling rate, waktu
+  mulai/trigger
+- satu `.dat` — data biner `float32` little-endian, **channel-major** (setiap channel
+  menempati blok `TotalNumberOfSamples` nilai yang berurutan, bukan interleaved per-sample).
+  Blok pertama sejumlah `AnalogChannelCount` adalah sampel analog dalam satuan fisik
+  (volt/ampere). Blok sisanya membawa status `DigitalChannelCount` channel digital sebagai
+  bitmask, 32 channel per blok 32-bit, diurutkan berdasarkan `ChannelNumber`.
+
+Struktur ini ditemukan dengan membongkar langsung file contoh (lihat
+`crates/dfr-core/src/format/carrick.rs` untuk detail & komentar), bukan dari dokumentasi
+resmi vendor — jika ada rekaman dari device/firmware lain yang gagal diparse, kemungkinan ada
+variasi skema yang belum tercakup.
+
+## Keterbatasan analisis saat ini
+
+- **Klasifikasi gangguan** (`analysis::classify`) memakai ambang batas sederhana (rasio arus
+  fasa/tanah terhadap arus nominal) pada satu titik waktu, bukan algoritma proteksi penuh.
+- **Lokasi gangguan** (`analysis::locate`) memakai metode reaktansi satu-sisi tanpa faktor
+  kompensasi urutan-nol (k0). Hasilnya adalah estimasi awal untuk mempersempit area
+  pencarian di lapangan, bukan angka final — terutama untuk gangguan yang melibatkan tanah.
+- **Channel digital**: pemetaan bit-ke-channel (`ChannelNumber` berurutan ke bit dalam blok
+  32-bit) belum terverifikasi dengan kejadian trip nyata; perlu divalidasi lagi jika akan
+  dipakai untuk menentukan urutan kerja relai/CB secara presisi.
+
+## Menambah format DFR lain
+
+Tambahkan modul baru di `crates/dfr-core/src/format/`, implementasikan fungsi yang
+menghasilkan `model::Recording`, lalu ekspos lewat `dfr_core::load_record` (atau fungsi baru)
+sesuai cara mendeteksi format dari isi file.
