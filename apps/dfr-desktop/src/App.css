@@ -1679,7 +1679,7 @@ input[type="range"] {
   grid-template-columns: 54px minmax(0, 1fr);
   align-items: center;
   padding: 4px 8px 4px 10px;
-  border-bottom: 1px solid #dce4ec;
+  border-bottom: 1px solid #c8d4e0;
 }
 
 .waveform-row:last-child {

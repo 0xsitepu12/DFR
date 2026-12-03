@@ -1532,7 +1532,8 @@ function WaveformPlot({
         grace: "8%",
         ticks: {
           color: "#8f9db0",
-          maxTicksLimit: 3,
+          maxTicksLimit: 2,
+          autoSkip: true,
           padding: 2,
           font: { size: 8 },
           callback: (value) => formatWaveformAxisValue(Number(value)),
