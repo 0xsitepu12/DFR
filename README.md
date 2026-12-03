@@ -9,6 +9,8 @@ estimasi awal jenis & lokasi gangguan.
 ```
 DFR/
 ├── Cargo.toml              # workspace root
+├── apps/
+│   └── dfr-desktop/        # UI desktop utama: Tauri + React + TypeScript
 └── crates/
     ├── dfr-core/           # library murni: parsing format + analisis, tanpa dependensi GUI
     │   ├── src/
@@ -34,14 +36,25 @@ DFR/
 Pemisahan `dfr-core` / `dfr-app` sengaja dibuat: semua logika parsing dan analisis bisa
 diuji dan dipakai ulang (misal untuk CLI atau batch processing) tanpa menyeret dependensi GUI.
 
-## Menjalankan
+## Menjalankan aplikasi desktop (Tauri + React)
 
 ```powershell
-cargo run -p dfr-app --release
+Set-Location apps\dfr-desktop
+npm install
+npm run tauri dev
 ```
 
-Build pertama kali akan lama (compile dependency GUI seperti wgpu/egui). Build berikutnya
-jauh lebih cepat karena sudah di-cache.
+Build pertama kali mengunduh dependency Rust dan frontend. Aplikasi utama sekarang
+menggunakan Tauri + React + TypeScript; `dfr-core` tetap menangani parsing dan analisis
+di Rust. UI egui lama masih tersedia sebagai fallback:
+
+```powershell
+cargo run -p dfr-app
+```
+
+Tauri di Windows membutuhkan Microsoft C++ Build Tools, WebView2 Runtime, Rust MSVC, dan
+Node.js/npm. Paket Tauri berada di `apps/dfr-desktop/` dan sengaja dikecualikan dari root
+Cargo workspace.
 
 ### Menjalankan test
 
@@ -95,6 +108,20 @@ variasi skema yang belum tercakup.
 - **Channel digital**: pemetaan bit-ke-channel (`ChannelNumber` berurutan ke bit dalam blok
   32-bit) belum terverifikasi dengan kejadian trip nyata; perlu divalidasi lagi jika akan
   dipakai untuk menentukan urutan kerja relai/CB secara presisi.
+
+## Referensi alur analisis DFR
+
+![Flow chart analisa DFR](assets/analysis/flow-chart-analisa-dfr.png)
+
+Diagram ini menjadi referensi domain untuk pengembangan analisis penyebab gangguan: petir,
+kontak pohon/hewan, USF, flying object, dan sagging konduktor. Diagram ditampilkan sebagai
+panduan visual di tab Analisis. Kriteria yang tertulis mencakup aktivitas `IN`/ripple tiga
+fasa, kenaikan `IN` selama minimal 120 ms dengan arus tanah 0,6–0,9 pu, harmonik orde 2/4/6
+dan THD, serta pembebanan pra-gangguan minimal 80%.
+
+Alur tersebut belum diterapkan sebagai klasifikasi otomatis. Definisi pengukuran, basis pu,
+ambang harmonik, dan arti setiap cabang perlu divalidasi terhadap rekaman DFR/LDS dan data
+proteksi feeder sebelum hasilnya dipakai sebagai diagnosis.
 
 ## Menambah format DFR lain
 

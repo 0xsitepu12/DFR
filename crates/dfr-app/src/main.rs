@@ -1,6 +1,6 @@
+mod analysis_flow;
 mod app;
 mod clock;
-mod feeder;
 mod line_params;
 mod theme;
 

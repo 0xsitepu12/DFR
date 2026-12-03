@@ -1,10 +1,9 @@
-//! Groups a recording's analog channels into feeders (one feeder = one
-//! transmission line bay), by the vendor's naming convention of
+//! Groups analog channels into feeders using the vendor naming convention
 //! `"<PREFIX> <FEEDER NAME>"`, e.g. `"VR LABUAN BILIK 1"`.
 
 use std::collections::BTreeMap;
 
-use dfr_core::Recording;
+use crate::Recording;
 
 #[derive(Debug, Clone)]
 pub struct Feeder {
@@ -78,7 +77,7 @@ fn split_known_prefix(channel_name: &str) -> Option<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dfr_core::model::{AnalogChannel, DigitalChannel};
+    use crate::model::{AnalogChannel, DigitalChannel};
 
     fn recording(channel_names: &[&str]) -> Recording {
         Recording {

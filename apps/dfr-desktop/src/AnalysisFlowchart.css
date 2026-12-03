@@ -1,0 +1,241 @@
+.flow-card {
+  overflow: hidden;
+  padding: 17px 18px 12px;
+  border: 1px solid #2b3c52;
+  border-radius: 11px;
+  background: linear-gradient(145deg, rgba(19, 31, 47, 0.98), rgba(16, 27, 42, 0.98));
+  box-shadow: 0 9px 24px rgba(2, 8, 16, 0.12);
+}
+
+.flow-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+.flow-heading h2 {
+  margin: 4px 0 3px;
+  font-size: 15px;
+  letter-spacing: -0.015em;
+}
+
+.flow-heading p {
+  margin: 0;
+  color: #91a1b5;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.reference-chip {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border: 1px solid rgba(46, 175, 255, 0.3);
+  border-radius: 999px;
+  background: rgba(46, 175, 255, 0.08);
+  color: #78caff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.flow-path {
+  position: relative;
+  display: flex;
+  min-height: 71px;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border: 1px solid rgba(58, 78, 101, 0.58);
+  border-radius: 9px;
+  background: rgba(9, 18, 30, 0.44);
+}
+
+.flow-path-next {
+  margin-top: 8px;
+}
+
+.flow-node {
+  display: flex;
+  min-height: 50px;
+  min-width: 96px;
+  max-width: 220px;
+  flex: 0 1 190px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid rgba(67, 117, 153, 0.48);
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(36, 82, 113, 0.32), rgba(19, 41, 61, 0.34));
+}
+
+.flow-node span {
+  color: #69c4ff;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.flow-node strong {
+  color: #e3edf7;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.flow-arrow {
+  flex: 0 0 auto;
+  color: #6b8198;
+  font-size: 16px;
+}
+
+.flow-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.flow-branch-first {
+  position: static;
+  margin-left: auto;
+}
+
+.branch-label {
+  color: #7e8ea3;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.branch-label.yes {
+  color: #50d69d;
+}
+
+.branch-label.no {
+  color: #c39857;
+}
+
+.flow-outcome {
+  display: inline-flex;
+  min-height: 27px;
+  align-items: center;
+  padding: 0 9px;
+  border: 1px solid rgba(57, 203, 139, 0.32);
+  border-radius: 999px;
+  background: rgba(57, 203, 139, 0.08);
+  color: #76dfb1;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.flow-path-next .flow-node:first-of-type {
+  margin-left: 6px;
+}
+
+.flow-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 10px;
+  margin-top: 11px;
+}
+
+.flow-lane {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(58, 78, 101, 0.58);
+  border-radius: 9px;
+  background: rgba(9, 18, 30, 0.36);
+}
+
+.lane-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.lane-marker {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  margin-top: 4px;
+  border-radius: 50%;
+}
+
+.lane-marker.muted {
+  background: #8795a7;
+}
+
+.lane-marker.blue {
+  background: #40b6ff;
+  box-shadow: 0 0 10px rgba(46, 175, 255, 0.35);
+}
+
+.lane-heading h3 {
+  margin: 0;
+  color: #dce6f1;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lane-heading p {
+  margin: 3px 0 0;
+  color: #8393a8;
+  font-size: 9px;
+}
+
+.lane-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0 17px;
+  padding-left: 13px;
+  border-left: 1px solid rgba(80, 107, 134, 0.47);
+}
+
+.lane-content .flow-node {
+  width: min(100%, 290px);
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+.outcome-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.flow-footnote {
+  margin: 11px 1px 0;
+  color: #708198;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+@media (max-width: 1020px) {
+  .flow-path {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 760px) {
+  .flow-lanes {
+    grid-template-columns: 1fr;
+  }
+
+  .flow-path-next {
+    align-items: flex-start;
+  }
+
+  .flow-path-next > .flow-node {
+    flex-basis: 100%;
+  }
+}

@@ -1,12 +1,13 @@
 use dfr_core::analysis::classify::{classify, FaultType, PhaseCurrents};
 use dfr_core::analysis::locate::{locate, FaultLoopInputs, LocateError};
+use dfr_core::feeder::{detect_feeders, incomplete_feeders, Feeder};
 use dfr_core::model::AnalogChannel;
 use dfr_core::Recording;
 use egui::RichText;
 use egui_plot::{HLine, Line, LineStyle, Plot, PlotBounds, PlotPoints, VLine};
 
+use crate::analysis_flow;
 use crate::clock;
-use crate::feeder::{detect_feeders, incomplete_feeders, Feeder};
 use crate::line_params::LineParamsInput;
 use crate::theme;
 
@@ -186,10 +187,8 @@ impl eframe::App for DfrApp {
 
 impl DfrApp {
     /// Laid out as a bento grid rather than one long vertical stack: small
-    /// setting cards share a row across the full window width, the sample
-    /// slider gets its own full-width row (it benefits from the space),
-    /// and the two result cards are large and side by side since they are
-    /// what the engineer actually came here to read.
+    /// setting cards share a row across the full window width, sample controls
+    /// stay compact and left-aligned, and result cards share the remaining width.
     fn controls_panel(&mut self, ui: &mut egui::Ui, record: &Recording) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let content_width = ui.available_width();
@@ -215,9 +214,9 @@ impl DfrApp {
                 UiIcon::Analysis,
                 theme::ACCENT_BLUE,
                 |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Indeks sampel");
-                        let slider_width = (ui.available_width() - 112.0).max(80.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Sampel");
+                        let slider_width = ui.available_width().clamp(120.0, 240.0);
                         ui.add_sized(
                             egui::vec2(slider_width, ui.spacing().interact_size.y),
                             egui::Slider::new(
@@ -225,23 +224,17 @@ impl DfrApp {
                                 0..=record.sample_count.saturating_sub(1),
                             )
                             .show_value(false),
+                        )
+                        .on_hover_text(
+                            "Magnitudo dihitung pada jendela satu siklus yang berakhir di sampel ini.",
                         );
                         ui.add(
                             egui::DragValue::new(&mut self.analysis_sample)
                                 .range(0..=record.sample_count.saturating_sub(1)),
                         );
-                    });
-                    ui.label(
-                        RichText::new(
-                            "Magnitudo dihitung pada jendela satu siklus yang berakhir di sampel ini.",
-                        )
-                        .small()
-                        .color(theme::MUTED_FOREGROUND),
-                    );
-                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "t = {:.4} s  (trigger @ {:.4} s)",
+                                "t = {:.4} s · trigger @ {:.4} s",
                                 self.analysis_sample as f64 / record.sample_rate_hz,
                                 record.trigger_sample_index as f64 / record.sample_rate_hz
                             ))
@@ -263,6 +256,8 @@ impl DfrApp {
                 },
             );
 
+            ui.add_space(theme::SPACE_MD);
+            analysis_flow::show(ui);
             ui.add_space(theme::SPACE_MD);
             if self.current_feeder().is_none() {
                 section_card(

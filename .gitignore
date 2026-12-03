@@ -8,4 +8,5 @@
 *.jpeg
 *.jpg
 *.png
+!assets/analysis/flow-chart-analisa-dfr.png
 crates/dfr-core/tests/fixtures/*.zip

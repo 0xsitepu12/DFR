@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod feeder;
 pub mod format;
 pub mod model;
 
