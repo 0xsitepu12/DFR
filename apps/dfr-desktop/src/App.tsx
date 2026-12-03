@@ -65,6 +65,22 @@ function formatStationTime(epochSeconds: number, withDate = false) {
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()} ${time}`;
 }
 
+function formatWaveformAxisValue(value: number) {
+  const magnitude = Math.abs(value);
+  const compactUnits = [
+    { threshold: 1e12, divisor: 1e12, suffix: "T" },
+    { threshold: 1e9, divisor: 1e9, suffix: "G" },
+    { threshold: 1e6, divisor: 1e6, suffix: "M" },
+    { threshold: 1e3, divisor: 1e3, suffix: "k" },
+  ];
+  const compactUnit = compactUnits.find(({ threshold }) => magnitude >= threshold);
+  if (compactUnit) {
+    const scaled = value / compactUnit.divisor;
+    return `${scaled.toLocaleString("id-ID", { maximumFractionDigits: 1 })}${compactUnit.suffix}`;
+  }
+  return value.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+}
+
 function faultClass(severity: AnalysisSummary["severity"]) {
   return `severity severity-${severity}`;
 }
@@ -1519,9 +1535,10 @@ function WaveformPlot({
           maxTicksLimit: 3,
           padding: 2,
           font: { size: 8 },
+          callback: (value) => formatWaveformAxisValue(Number(value)),
         },
         afterFit: (scale) => {
-          scale.width = 52;
+          scale.width = 38;
         },
       },
     },
