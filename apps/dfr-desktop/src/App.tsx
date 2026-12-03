@@ -22,6 +22,7 @@ import {
   type ChecklistMeasurementRow,
   type LightningActivity,
 } from "./checklist";
+import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import type {
   AnalysisSummary,
   ChecklistMetrics,
@@ -34,7 +35,7 @@ import "./App.css";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, zoomPlugin);
 
-type ActiveTab = "analysis" | "checklist" | "waveform";
+type ActiveTab = "analysis" | "checklist" | "waveform" | "flowchart";
 type TimeBounds = [number, number] | null;
 type DurationMarkers = [number, number];
 type MarkerIndex = 0 | 1;
@@ -332,6 +333,12 @@ function App() {
             >
               <span className="tab-symbol">⌁</span> Grafik
             </button>
+            <button
+              className={activeTab === "flowchart" ? "tab active" : "tab"}
+              onClick={() => setActiveTab("flowchart")}
+            >
+              <span className="tab-symbol" aria-hidden="true">◇</span> Alur analisis
+            </button>
             <div className="record-meta">
               <span>{record.lineFrequencyHz} Hz</span>
               <span className="meta-dot" />
@@ -482,6 +489,9 @@ function App() {
                     <>
                       <div className="fault-name">{analysis.faultType}</div>
                       <div className="result-support">
+                        Penyebab (kriteria flowchart): {analysis.cause}
+                      </div>
+                      <div className="result-support">
                         Sampel {sample.toLocaleString("id-ID")} · t = {(sample / record.sampleRateHz).toFixed(4)} s
                       </div>
                       <div className="result-note">
@@ -552,6 +562,17 @@ function App() {
               onZoom={zoomAll}
               onResetZoom={() => setTimeBounds(null)}
               onSelectAnalysis={() => setActiveTab("analysis")}
+            />
+          ) : activeTab === "flowchart" ? (
+            <AnalysisFlowchart
+              analysis={analysis}
+              measurementRows={checklistRows}
+              metrics={checklistMetrics}
+              lightningActivity={lightningActivity}
+              onLightningActivityChange={setLightningActivity}
+              nominalCurrentAmps={nominalCurrent}
+              sample={sample}
+              sampleRateHz={record.sampleRateHz}
             />
           ) : (
             <ChecklistPage
@@ -932,8 +953,11 @@ function RecordingAnalysisSummary({
   return (
     <section className="panel waveform-analysis-summary" aria-label="Hasil analisa rekaman">
       <div className="waveform-analysis-main">
-        <div className="eyebrow">HASIL ANALISA REKAMAN</div>
+        <div className="eyebrow">POLA KELISTRIKAN</div>
         <strong>{analysis?.faultType ?? "Menghitung klasifikasi..."}</strong>
+        <span>
+          Penyebab (flowchart): {analysis?.cause ?? "Menganalisis penyebab..."}
+        </span>
       </div>
       <span className={`waveform-analysis-status ${analysis?.severity ?? "pending"}`}>
         {severityLabel}
@@ -1497,7 +1521,7 @@ function WaveformPlot({
           font: { size: 8 },
         },
         afterFit: (scale) => {
-          scale.width = 62;
+          scale.width = 52;
         },
       },
     },

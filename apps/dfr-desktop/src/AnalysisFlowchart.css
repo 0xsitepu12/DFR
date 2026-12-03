@@ -1,0 +1,334 @@
+.page-content.analysis-flowchart-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.analysis-flowchart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px 16px;
+}
+
+.analysis-flowchart-header h1 {
+  margin: 4px 0;
+  color: var(--text);
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+
+.analysis-flowchart-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.analysis-flowchart-tools {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+}
+
+.flowchart-lightning-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(14, 25, 40, 0.72);
+}
+
+.flowchart-control-label {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.flowchart-lightning-options {
+  display: flex;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid rgba(145, 161, 181, 0.12);
+  border-radius: 6px;
+  background: var(--surface-control);
+}
+
+.flowchart-lightning-options button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.flowchart-lightning-options button:hover {
+  background: rgba(145, 161, 181, 0.1);
+  color: var(--text);
+}
+
+.flowchart-lightning-options button[aria-pressed="true"]:first-child {
+  border-color: rgba(57, 203, 139, 0.38);
+  background: rgba(57, 203, 139, 0.13);
+  color: #8de0bc;
+}
+
+.flowchart-lightning-options button[aria-pressed="true"]:nth-child(2) {
+  border-color: rgba(240, 100, 105, 0.38);
+  background: rgba(240, 100, 105, 0.12);
+  color: #ffaaaa;
+}
+
+.flowchart-lightning-options button[aria-pressed="true"]:nth-child(3) {
+  border-color: rgba(46, 175, 255, 0.32);
+  background: rgba(46, 175, 255, 0.11);
+  color: #9bd9ff;
+}
+
+.analysis-flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.analysis-flow-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.flow-legend-dot {
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.flow-legend-dot.met {
+  background: var(--green);
+  color: var(--green);
+}
+
+.flow-legend-dot.not-met {
+  background: var(--red);
+  color: var(--red);
+}
+
+.flow-legend-dot.unknown {
+  background: #64758a;
+  color: #64758a;
+}
+
+.analysis-flowchart-panel {
+  min-width: 0;
+  overflow: hidden;
+  padding: 8px;
+}
+
+.analysis-flowchart-scroll {
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-color: rgba(113, 135, 160, 0.65) transparent;
+  scrollbar-width: thin;
+}
+
+.analysis-flowchart-scroll:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.analysis-flowchart-svg {
+  display: block;
+  width: 100%;
+  min-width: 1380px;
+  height: auto;
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.analysis-flow-node-shape {
+  fill: #172436;
+  stroke: #53667c;
+  stroke-width: 2;
+  transition: fill 160ms ease, stroke 160ms ease, stroke-width 160ms ease;
+}
+
+.analysis-flow-node-process[data-state="static"] .analysis-flow-node-shape {
+  fill: #142a39;
+  stroke: #3987b4;
+}
+
+.analysis-flow-node-terminal[data-state="static"] .analysis-flow-node-shape {
+  fill: #292719;
+  stroke: #b98f38;
+}
+
+.analysis-flow-node-decision[data-state="static"] .analysis-flow-node-shape {
+  fill: #192b2a;
+  stroke: #648e70;
+}
+
+.analysis-flow-node[data-state="met"] .analysis-flow-node-shape {
+  fill: rgba(57, 203, 139, 0.2);
+  stroke: var(--green);
+  stroke-width: 3;
+}
+
+.analysis-flow-node[data-state="not-met"] .analysis-flow-node-shape {
+  fill: rgba(240, 100, 105, 0.12);
+  stroke: var(--red);
+}
+
+.analysis-flow-node[data-state="unknown"] .analysis-flow-node-shape {
+  fill: #172436;
+  stroke: #63758b;
+  stroke-dasharray: 5 4;
+}
+
+.analysis-flow-node[data-outcome="true"][data-state="not-met"] .analysis-flow-node-shape {
+  fill: #172436;
+  stroke: #53667c;
+  stroke-dasharray: 4 4;
+}
+
+.analysis-flow-node-text {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.analysis-flow-node-status {
+  fill: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.analysis-flow-node[data-state="met"] .analysis-flow-node-status {
+  fill: #8de0bc;
+}
+
+.analysis-flow-node[data-state="not-met"] .analysis-flow-node-status {
+  fill: #ffaaaa;
+}
+
+.analysis-flow-node[data-outcome="true"][data-state="not-met"] .analysis-flow-node-status {
+  fill: var(--dim);
+}
+
+.analysis-flow-branch path {
+  fill: none;
+  stroke: #64758a;
+  stroke-width: 2.5;
+  transition: stroke 160ms ease, stroke-width 160ms ease;
+}
+
+.analysis-flow-branch[data-state="met"] path {
+  stroke: var(--green);
+  stroke-width: 3;
+}
+
+.analysis-flow-branch[data-state="not-met"] path {
+  stroke: var(--red);
+}
+
+.analysis-flow-branch[data-state="unknown"] path {
+  stroke: #64758a;
+  stroke-dasharray: 5 4;
+}
+
+#analysis-flow-arrow-static path {
+  fill: #64758a;
+}
+
+#analysis-flow-arrow-met path {
+  fill: var(--green);
+}
+
+#analysis-flow-arrow-not-met path {
+  fill: var(--red);
+}
+
+#analysis-flow-arrow-unknown path {
+  fill: #64758a;
+}
+
+.analysis-flow-branch-label {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.analysis-flow-branch[data-state="met"] .analysis-flow-branch-label {
+  fill: #8de0bc;
+}
+
+.analysis-flow-branch[data-state="not-met"] .analysis-flow-branch-label {
+  fill: #ffaaaa;
+}
+
+.analysis-flowchart-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.analysis-flowchart-result span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.analysis-flowchart-result strong {
+  color: var(--dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.analysis-flowchart-result-note {
+  color: #e7bd83;
+}
+
+@media (max-width: 900px) {
+  .analysis-flowchart-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .analysis-flow-legend {
+    justify-content: flex-start;
+  }
+
+  .analysis-flowchart-tools {
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .analysis-flow-node-shape,
+  .analysis-flow-branch path {
+    transition: none;
+  }
+}

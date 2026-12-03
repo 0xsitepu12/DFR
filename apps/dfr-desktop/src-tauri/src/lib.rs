@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 
 use dfr_core::analysis::{
+    Phase,
     classify::{FaultType, PhaseCurrents, classify},
     locate::{FaultLoopInputs, LineParameters, LocateError, LocateResult, locate},
 };
@@ -144,6 +145,8 @@ struct HarmonicChannel {
 #[serde(rename_all = "camelCase")]
 struct AnalysisSummary {
     fault_type: String,
+    cause: &'static str,
+    animal_criteria_met: Option<bool>,
     severity: &'static str,
     phase_threshold_amps: f64,
     ground_threshold_amps: f64,
@@ -549,6 +552,18 @@ fn analyze_record(
         excitation_ratio,
         ground_ratio,
     );
+    let animal_criteria_met = animal_criteria_met(
+        &fault_type,
+        &currents,
+        recording.sample_rate_hz,
+        recording.line_frequency_hz,
+        sample,
+    )?;
+    let cause = if animal_criteria_met == Some(true) {
+        "Hewan"
+    } else {
+        "Belum diketahui"
+    };
     let loop_inputs = FaultLoopInputs {
         vr: channel(&feeder.vr),
         vs: channel(&feeder.vs),
@@ -593,6 +608,8 @@ fn analyze_record(
             | FaultType::ThreePhaseToGround => "danger",
         },
         fault_type: fault_type.to_string(),
+        cause,
+        animal_criteria_met,
         phase_threshold_amps: nominal_current_amps * excitation_ratio,
         ground_threshold_amps: nominal_current_amps * ground_ratio,
         location,
@@ -759,6 +776,66 @@ fn measure_harmonic_content(
     );
 
     Ok((harmonic_percent, thd_percent))
+}
+
+fn animal_criteria_met(
+    fault_type: &FaultType,
+    currents: &PhaseCurrents,
+    sample_rate_hz: f64,
+    line_frequency_hz: f64,
+    at_sample: usize,
+) -> Result<Option<bool>, String> {
+    let phase = match fault_type {
+        FaultType::SinglePhaseToGround(phase) => *phase,
+        _ => return Ok(Some(false)),
+    };
+    if !sample_rate_hz.is_finite()
+        || sample_rate_hz <= 0.0
+        || !line_frequency_hz.is_finite()
+        || line_frequency_hz <= 0.0
+    {
+        return Err("Frekuensi rekaman tidak valid untuk klasifikasi penyebab.".to_string());
+    }
+
+    let samples_per_cycle = (sample_rate_hz / line_frequency_hz).round() as usize;
+    if samples_per_cycle == 0 {
+        return Ok(None);
+    }
+    let Some(end_sample) = at_sample.checked_add(1) else {
+        return Ok(None);
+    };
+    let Some(start_sample) = end_sample.checked_sub(samples_per_cycle) else {
+        return Ok(None);
+    };
+    let phase_current = match phase {
+        Phase::R => currents.ir,
+        Phase::S => currents.is,
+        Phase::T => currents.it,
+    };
+    let Some(samples) = phase_current.get(start_sample..end_sample) else {
+        return Ok(None);
+    };
+
+    let highest_order = MAX_HARMONIC_ORDER.min((samples_per_cycle - 1) / 2);
+    if highest_order < 6 {
+        return Ok(None);
+    }
+    let harmonic_orders = (2..=highest_order).collect::<Vec<_>>();
+    let (harmonic_percent, thd_percent) =
+        measure_harmonic_content(samples, samples_per_cycle, &harmonic_orders)?;
+    let required_harmonics_present = [2, 4, 6].into_iter().all(|order| {
+        harmonic_orders
+            .iter()
+            .position(|candidate| *candidate == order)
+            .and_then(|index| harmonic_percent.get(index))
+            .copied()
+            .flatten()
+            .is_some_and(|percent| percent >= 3.0)
+    });
+
+    Ok(Some(
+        required_harmonics_present && thd_percent.is_some_and(|percent| percent >= 20.0),
+    ))
 }
 
 fn spectral_metrics_by_cycle(
@@ -1001,6 +1078,116 @@ mod tests {
 
         assert_eq!(harmonics, vec![None, None]);
         assert_eq!(thd, None);
+    }
+
+    #[test]
+    fn animal_criteria_require_single_phase_ground_and_even_current_harmonics() {
+        let samples_per_cycle = 100;
+        let current = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos()
+                    + 0.15 * (2.0 * angle).cos()
+                    + 0.15 * (4.0 * angle).cos()
+                    + 0.15 * (6.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+        let zero = vec![0.0; samples_per_cycle];
+        let currents = PhaseCurrents {
+            ir: &zero,
+            is: &zero,
+            it: &current,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhaseToGround(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(true)
+        );
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhase(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn animal_criteria_require_all_three_even_harmonics_above_threshold() {
+        let samples_per_cycle = 100;
+        let current = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos()
+                    + 0.15 * (2.0 * angle).cos()
+                    + 0.15 * (4.0 * angle).cos()
+                    + 0.02 * (6.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+        let zero = vec![0.0; samples_per_cycle];
+        let currents = PhaseCurrents {
+            ir: &zero,
+            is: &zero,
+            it: &current,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhaseToGround(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn animal_criteria_require_thd_of_at_least_twenty_percent() {
+        let samples_per_cycle = 100;
+        let current = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos()
+                    + 0.05 * (2.0 * angle).cos()
+                    + 0.05 * (4.0 * angle).cos()
+                    + 0.05 * (6.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+        let zero = vec![0.0; samples_per_cycle];
+        let currents = PhaseCurrents {
+            ir: &zero,
+            is: &zero,
+            it: &current,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhaseToGround(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(false)
+        );
     }
 }
 
