@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Chart as ChartJS,
+  BarElement,
+  CategoryScale,
   LinearScale,
   LineElement,
   PointElement,
@@ -13,20 +15,26 @@ import {
 } from "chart.js";
 import { getRelativePosition } from "chart.js/helpers";
 import zoomPlugin from "chartjs-plugin-zoom";
-import { Line } from "react-chartjs-2";
+import { Bar, Line } from "react-chartjs-2";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import AnalysisFlowchart from "./AnalysisFlowchart";
+import {
+  calculateChecklistRows,
+  type ChecklistMeasurementRow,
+  type LightningActivity,
+} from "./checklist";
 import type {
   AnalysisSummary,
+  ChecklistMetrics,
   FeederSummary,
+  HarmonicSpectrum,
   RecordSummary,
   WaveSeries,
 } from "./types";
 import "./App.css";
 
-ChartJS.register(LinearScale, LineElement, PointElement, Tooltip, zoomPlugin);
+ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, Tooltip, zoomPlugin);
 
-type ActiveTab = "analysis" | "waveform";
+type ActiveTab = "analysis" | "checklist" | "waveform";
 type TimeBounds = [number, number] | null;
 type DurationMarkers = [number, number];
 type MarkerIndex = 0 | 1;
@@ -72,6 +80,11 @@ function App() {
   const [groundRatio, setGroundRatio] = useState(0.3);
   const [waveforms, setWaveforms] = useState<WaveSeries[]>([]);
   const [analysis, setAnalysis] = useState<AnalysisSummary | null>(null);
+  const [checklistMetrics, setChecklistMetrics] = useState<ChecklistMetrics | null>(null);
+  const [checklistMetricsError, setChecklistMetricsError] = useState("");
+  const [changeThresholdPercent, setChangeThresholdPercent] = useState(10);
+  const [rippleThresholdPercent, setRippleThresholdPercent] = useState(10);
+  const [lightningActivity, setLightningActivity] = useState<LightningActivity>("unset");
   const [timeBounds, setTimeBounds] = useState<TimeBounds>(null);
   const [durationMarkers, setDurationMarkers] = useState<DurationMarkers>([0, 0]);
   const [busy, setBusy] = useState(false);
@@ -81,6 +94,31 @@ function App() {
     () => record?.feeders.find((item) => item.name === selectedFeeder) ?? null,
     [record, selectedFeeder],
   );
+  const checklistRows = useMemo(() => {
+    if (!record) return [];
+    return calculateChecklistRows({
+      metrics: checklistMetrics,
+      metricsError: checklistMetricsError,
+      hasFeeder: feeder !== null,
+      lineFrequencyHz: record.lineFrequencyHz,
+      sampleRateHz: record.sampleRateHz,
+      changeThresholdPercent,
+      rippleThresholdPercent,
+      nominalCurrentAmps: nominalCurrent,
+      groundThresholdAmps: nominalCurrent * groundRatio,
+      lightningActivity,
+    });
+  }, [
+    changeThresholdPercent,
+    checklistMetrics,
+    checklistMetricsError,
+    feeder,
+    groundRatio,
+    lightningActivity,
+    nominalCurrent,
+    record,
+    rippleThresholdPercent,
+  ]);
 
   async function openRecording() {
     const path = await open({
@@ -105,6 +143,7 @@ function App() {
       setRecord(summary);
       setSelectedFeeder(summary.feeders[0]?.name ?? "");
       setSample(summary.triggerSampleIndex);
+      setLightningActivity("unset");
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -134,9 +173,40 @@ function App() {
 
   useEffect(() => {
     if (!record || !selectedFeeder) {
+      setChecklistMetrics(null);
+      setChecklistMetricsError("");
+      return;
+    }
+
+    let active = true;
+    const eventStartSample = Math.round(durationMarkers[0] * record.sampleRateHz / 1000);
+    const eventEndSample = Math.round(durationMarkers[1] * record.sampleRateHz / 1000);
+    setChecklistMetrics(null);
+    setChecklistMetricsError("");
+
+    invoke<ChecklistMetrics>("measure_checklist_signals", {
+      feederName: selectedFeeder,
+      eventStartSample,
+      eventEndSample,
+    })
+      .then((result) => {
+        if (active) setChecklistMetrics(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) setChecklistMetricsError(String(reason));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [record, selectedFeeder, durationMarkers]);
+
+  useEffect(() => {
+    if (!record || !selectedFeeder) {
       setAnalysis(null);
       return;
     }
+    setAnalysis(null);
     let active = true;
     const timer = window.setTimeout(() => {
       invoke<AnalysisSummary>("analyze_record", {
@@ -152,7 +222,10 @@ function App() {
           if (active) setAnalysis(result);
         })
         .catch((reason: unknown) => {
-          if (active) setError(String(reason));
+          if (active) {
+            setAnalysis(null);
+            setError(String(reason));
+          }
         });
     }, 100);
     return () => {
@@ -246,6 +319,12 @@ function App() {
               onClick={() => setActiveTab("analysis")}
             >
               <span className="tab-symbol">◈</span> Analisis
+            </button>
+            <button
+              className={activeTab === "checklist" ? "tab active" : "tab"}
+              onClick={() => setActiveTab("checklist")}
+            >
+              <span className="tab-symbol">▤</span> Data pengukuran
             </button>
             <button
               className={activeTab === "waveform" ? "tab active" : "tab"}
@@ -390,8 +469,6 @@ function App() {
                 </div>
               </section>
 
-              <AnalysisFlowchart />
-
               <section className="result-grid" aria-label="Hasil analisis">
                 <article className={`panel result-card ${analysis ? faultClass(analysis.severity) : ""}`}>
                   <div className="result-heading">
@@ -452,9 +529,14 @@ function App() {
                 </article>
               </section>
             </div>
-          ) : (
+          ) : activeTab === "waveform" ? (
             <WaveformPage
               record={record}
+              analysis={analysis}
+              sample={sample}
+              metrics={checklistMetrics}
+              metricsError={checklistMetricsError}
+              measurementRows={checklistRows}
               feeder={feeder}
               waveforms={waveforms}
               timeBounds={timeBounds}
@@ -471,10 +553,197 @@ function App() {
               onResetZoom={() => setTimeBounds(null)}
               onSelectAnalysis={() => setActiveTab("analysis")}
             />
+          ) : (
+            <ChecklistPage
+              record={record}
+              feeder={feeder}
+              durationMarkers={durationMarkers}
+              metrics={checklistMetrics}
+              metricsError={checklistMetricsError}
+              changeThresholdPercent={changeThresholdPercent}
+              onChangeThresholdPercent={(value) =>
+                setChangeThresholdPercent(Math.max(0.1, Math.min(100, value)))
+              }
+              rippleThresholdPercent={rippleThresholdPercent}
+              onRippleThresholdPercentChange={(value) =>
+                setRippleThresholdPercent(Math.max(0.1, Math.min(100, value)))
+              }
+              nominalCurrentAmps={nominalCurrent}
+              groundThresholdAmps={nominalCurrent * groundRatio}
+              lightningActivity={lightningActivity}
+              onLightningActivityChange={setLightningActivity}
+            />
           )}
         </>
       )}
     </main>
+  );
+}
+
+function ChecklistPage({
+  record,
+  feeder,
+  durationMarkers,
+  metrics,
+  metricsError,
+  changeThresholdPercent,
+  onChangeThresholdPercent,
+  rippleThresholdPercent,
+  onRippleThresholdPercentChange,
+  nominalCurrentAmps,
+  groundThresholdAmps,
+  lightningActivity,
+  onLightningActivityChange,
+}: {
+  record: RecordSummary;
+  feeder: FeederSummary | null;
+  durationMarkers: DurationMarkers;
+  metrics: ChecklistMetrics | null;
+  metricsError: string;
+  changeThresholdPercent: number;
+  onChangeThresholdPercent: (value: number) => void;
+  rippleThresholdPercent: number;
+  onRippleThresholdPercentChange: (value: number) => void;
+  nominalCurrentAmps: number;
+  groundThresholdAmps: number;
+  lightningActivity: LightningActivity;
+  onLightningActivityChange: (value: LightningActivity) => void;
+}) {
+  const rows = useMemo(
+    () =>
+      calculateChecklistRows({
+        metrics,
+        metricsError,
+        hasFeeder: feeder !== null,
+        lineFrequencyHz: record.lineFrequencyHz,
+        sampleRateHz: record.sampleRateHz,
+        changeThresholdPercent,
+        rippleThresholdPercent,
+        nominalCurrentAmps,
+        groundThresholdAmps,
+        lightningActivity,
+      }),
+    [
+      changeThresholdPercent,
+      feeder,
+      groundThresholdAmps,
+      lightningActivity,
+      metrics,
+      metricsError,
+      nominalCurrentAmps,
+      record.lineFrequencyHz,
+      record.sampleRateHz,
+      rippleThresholdPercent,
+    ],
+  );
+
+  return (
+    <section className="page-content checklist-page">
+      <header className="checklist-heading">
+        <div>
+          <div className="eyebrow">DATA PENGUKURAN DFR</div>
+          <h1>Hasil analisis rekaman</h1>
+          <p>
+            Nilai sebelum dan selama rentang kejadian, ripple tegangan, serta hasil kriteria lanjutan.
+          </p>
+        </div>
+      </header>
+
+      <div className="checklist-controls" aria-label="Ambang pengukuran">
+        <span className="checklist-window">
+          Feeder: {feeder?.name ?? "tidak tersedia"} · rentang{" "}
+          {(durationMarkers[0] / 1000).toFixed(4)}–{(durationMarkers[1] / 1000).toFixed(4)} s
+        </span>
+        <label className="checklist-threshold">
+          Ambang perubahan
+          <span>
+            <input
+              type="number"
+              min="0.1"
+              max="100"
+              step="0.1"
+              value={changeThresholdPercent}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (Number.isFinite(value) && value > 0) onChangeThresholdPercent(value);
+              }}
+            />
+            %
+          </span>
+        </label>
+        <label className="checklist-threshold">
+          Ambang ripple
+          <span>
+            <input
+              type="number"
+              min="0.1"
+              max="100"
+              step="0.1"
+              value={rippleThresholdPercent}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (Number.isFinite(value) && value > 0) onRippleThresholdPercentChange(value);
+              }}
+            />
+            %
+          </span>
+        </label>
+      </div>
+
+      <div className="checklist-table-wrap">
+        <table className="checklist-table">
+          <thead>
+            <tr>
+              <th scope="col">Analisis</th>
+              <th scope="col">Fasa / parameter</th>
+              <th scope="col">Sebelum rentang</th>
+              <th scope="col">Saat rentang</th>
+              <th scope="col">Selisih / hasil</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr className="checklist-row" key={row.key}>
+                <th scope="row" className="checklist-analysis">{row.analysis}</th>
+                <td className="checklist-criterion">{row.signal}</td>
+                <td className="checklist-measurement">{row.before}</td>
+                <td className="checklist-measurement">
+                  {row.input === "lightning" ? (
+                    <select
+                      className="checklist-lightning-select"
+                      aria-label="Aktivitas petir"
+                      value={lightningActivity}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (value === "unset" || value === "yes" || value === "no") {
+                          onLightningActivityChange(value);
+                        }
+                      }}
+                    >
+                      <option value="unset">Belum diisi</option>
+                      <option value="yes">Ya, ada</option>
+                      <option value="no">Tidak ada</option>
+                    </select>
+                  ) : row.during}
+                </td>
+                <td className="checklist-result-detail">{row.result}</td>
+                <td>
+                  <span className={`checklist-result-status ${row.state}`} aria-live="polite">
+                    {row.stateLabel}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="checklist-note">
+        Ripple tiga fasa hanya terdeteksi bila seluruh fasa melewati ambang pada siklus yang sama.
+        Spektrum harmonisa tersedia di tab Grafik; interpretasi kriteria harmonik tetap manual.
+      </p>
+    </section>
   );
 }
 
@@ -526,6 +795,11 @@ function ParameterInput({
 
 function WaveformPage({
   record,
+  analysis,
+  sample,
+  metrics,
+  metricsError,
+  measurementRows,
   feeder,
   waveforms,
   timeBounds,
@@ -537,6 +811,11 @@ function WaveformPage({
   onSelectAnalysis,
 }: {
   record: RecordSummary;
+  analysis: AnalysisSummary | null;
+  sample: number;
+  metrics: ChecklistMetrics | null;
+  metricsError: string;
+  measurementRows: ChecklistMeasurementRow[];
   feeder: FeederSummary | null;
   waveforms: WaveSeries[];
   timeBounds: TimeBounds;
@@ -589,21 +868,384 @@ function WaveformPage({
           <button className="button-subtle" onClick={onResetZoom}>Reset tampilan</button>
         </div>
       </div>
-      {waveforms.length ? (
-        <CombinedWaveformChart
-          waveforms={waveforms}
-          startEpoch={record.startEpochSecondsLocal}
-          timeBounds={timeBounds}
-          durationMarkers={durationMarkers}
-          onDurationMarkerChange={onDurationMarkerChange}
-          onBoundsChange={onBoundsChange}
-        />
-      ) : (
-        <div className="panel loading-wave">Memuat waveform feeder...</div>
-      )}
-      <div className="waveform-hint">
-        Seret kedua garis warna untuk mengukur durasi · Scroll untuk zoom · Rentang waktu dan penanda tersinkron pada semua channel
+      <RecordingAnalysisSummary
+        analysis={analysis}
+        sample={sample}
+        record={record}
+      />
+      <div className="waveform-analysis-layout">
+        <div className="waveform-main">
+          {waveforms.length ? (
+            <CombinedWaveformChart
+              waveforms={waveforms}
+              startEpoch={record.startEpochSecondsLocal}
+              timeBounds={timeBounds}
+              durationMarkers={durationMarkers}
+              onDurationMarkerChange={onDurationMarkerChange}
+              onBoundsChange={onBoundsChange}
+            />
+          ) : (
+            <div className="panel loading-wave">Memuat waveform feeder...</div>
+          )}
+          <div className="waveform-hint">
+            Seret kedua garis warna untuk mengukur durasi · Scroll untuk zoom · Rentang waktu dan penanda tersinkron pada semua channel
+          </div>
+        </div>
+        <div className="waveform-side-panels">
+          <MeasurementDataPanel
+            metrics={metrics}
+            error={metricsError}
+            rows={measurementRows}
+          />
+          <HarmonicSpectrumPanel
+            record={record}
+            feeder={feeder}
+            durationMarkers={durationMarkers}
+          />
+        </div>
       </div>
+    </section>
+  );
+}
+
+function RecordingAnalysisSummary({
+  analysis,
+  sample,
+  record,
+}: {
+  analysis: AnalysisSummary | null;
+  sample: number;
+  record: RecordSummary;
+}) {
+  const severityLabel =
+    analysis?.severity === "danger"
+      ? "Gangguan"
+      : analysis?.severity === "warning"
+        ? "Perlu ditinjau"
+        : analysis
+          ? "Normal"
+          : "Menghitung";
+  const location = analysis?.location
+    ? `${analysis.location.distanceKm.toFixed(2)} km · ${analysis.location.percentOfLine.toFixed(1)}% saluran`
+    : analysis?.locationMessage ?? "Menunggu hasil";
+
+  return (
+    <section className="panel waveform-analysis-summary" aria-label="Hasil analisa rekaman">
+      <div className="waveform-analysis-main">
+        <div className="eyebrow">HASIL ANALISA REKAMAN</div>
+        <strong>{analysis?.faultType ?? "Menghitung klasifikasi..."}</strong>
+      </div>
+      <span className={`waveform-analysis-status ${analysis?.severity ?? "pending"}`}>
+        {severityLabel}
+      </span>
+      <div className="waveform-analysis-item">
+        <span>Lokasi</span>
+        <strong>{location}</strong>
+      </div>
+      <div className="waveform-analysis-item">
+        <span>Titik</span>
+        <strong>
+          {sample.toLocaleString("id-ID")} · {(sample / record.sampleRateHz).toFixed(3)} s
+        </strong>
+      </div>
+    </section>
+  );
+}
+
+function MeasurementDataPanel({
+  metrics,
+  error,
+  rows,
+}: {
+  metrics: ChecklistMetrics | null;
+  error: string;
+  rows: ChecklistMeasurementRow[];
+}) {
+  const rowsByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
+
+  return (
+    <section className="panel measurement-panel" aria-label="Data pengukuran">
+      <header className="measurement-heading">
+        <div className="eyebrow">DATA PENGUKURAN</div>
+        <h2>Arus &amp; tegangan</h2>
+        <p>Sebelum → saat rentang</p>
+      </header>
+      {error ? (
+        <p className="measurement-message" role="status">{error}</p>
+      ) : !metrics ? (
+        <p className="measurement-message" role="status">Menghitung data pengukuran...</p>
+      ) : (
+        <div className="measurement-groups">
+          <MeasurementGroup
+            title="Tegangan RMS"
+            channels={metrics.voltage}
+            statusForChannel={(name) => rowsByKey.get(`Perubahan tegangan-${name}`)}
+            rippleStatusForChannel={(name) => rowsByKey.get(`ripple-${name}`)}
+            showRipple
+          />
+          <MeasurementGroup
+            title="Arus RMS"
+            channels={metrics.current}
+            statusForChannel={(name) => rowsByKey.get(`Perubahan arus-${name}`)}
+          />
+          <MeasurementGroup
+            title="Arus netral (IN)"
+            channels={[metrics.ground]}
+            statusForChannel={() => rowsByKey.get("neutral-current")}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MeasurementGroup({
+  title,
+  channels,
+  statusForChannel,
+  rippleStatusForChannel,
+  showRipple = false,
+}: {
+  title: string;
+  channels: Array<{
+    name: string;
+    unit: string;
+    baselineRms: number;
+    eventRms: number;
+    deltaRms: number;
+    changePercent: number | null;
+    ripplePercent?: number | null;
+  }>;
+  statusForChannel?: (channelName: string) => ChecklistMeasurementRow | undefined;
+  rippleStatusForChannel?: (channelName: string) => ChecklistMeasurementRow | undefined;
+  showRipple?: boolean;
+}) {
+  return (
+    <section className="measurement-group">
+      <h3>{title}</h3>
+      {channels.map((channel) => {
+        const changeStatus = statusForChannel?.(channel.name);
+        const rippleStatus = rippleStatusForChannel?.(channel.name);
+
+        return (
+          <div className="measurement-reading" key={channel.name}>
+            <div className="measurement-reading-content">
+              <div className="measurement-reading-heading">
+                <strong style={{ color: channelColor(channel.name) }}>{channel.name}</strong>
+                <span title="Sebelum → saat">
+                  {channel.baselineRms.toLocaleString("id-ID", { maximumFractionDigits: 1 })} → {channel.eventRms.toLocaleString("id-ID", { maximumFractionDigits: 1 })} {channel.unit}
+                </span>
+              </div>
+              <div className="measurement-ripple">
+                <span>
+                  Δ {channel.deltaRms > 0 ? "+" : ""}
+                  {channel.deltaRms.toLocaleString("id-ID", { maximumFractionDigits: 1 })} {channel.unit}
+                  {channel.changePercent === null
+                    ? ""
+                    : ` (${channel.changePercent > 0 ? "+" : ""}${channel.changePercent.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%)`}
+                </span>
+              </div>
+              {showRipple && (
+                <div className="measurement-ripple">
+                  <span>
+                    Ripple {channel.ripplePercent === null || channel.ripplePercent === undefined
+                      ? "—"
+                      : `${channel.ripplePercent.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="measurement-status-list">
+              <MeasurementStatus row={changeStatus} />
+              {showRipple && <MeasurementStatus row={rippleStatus} />}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function MeasurementStatus({ row }: { row: ChecklistMeasurementRow | undefined }) {
+  const icon = row?.state === "yes"
+    ? "✓"
+    : row?.state === "no"
+      ? "×"
+      : row?.state === "manual"
+        ? "✎"
+        : "—";
+
+  return (
+    <span
+      className={`measurement-status ${row?.state ?? "unknown"}`}
+      title={row?.stateLabel ?? "Status menunggu data"}
+      aria-label={row?.stateLabel ?? "Status menunggu data"}
+    >
+      {icon}
+    </span>
+  );
+}
+
+function HarmonicSpectrumPanel({
+  record,
+  feeder,
+  durationMarkers,
+}: {
+  record: RecordSummary;
+  feeder: FeederSummary;
+  durationMarkers: DurationMarkers;
+}) {
+  const [spectrum, setSpectrum] = useState<HarmonicSpectrum | null>(null);
+  const [error, setError] = useState("");
+  const [signalType, setSignalType] = useState<"voltage" | "current">("voltage");
+  const eventStartSample = Math.round(durationMarkers[0] * record.sampleRateHz / 1000);
+  const eventEndSample = Math.round(durationMarkers[1] * record.sampleRateHz / 1000);
+
+  useEffect(() => {
+    let active = true;
+    setSpectrum(null);
+    setError("");
+
+    invoke<HarmonicSpectrum>("measure_harmonics", {
+      feederName: feeder.name,
+      eventStartSample,
+      eventEndSample,
+    })
+      .then((result) => {
+        if (active) setSpectrum(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(String(reason));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [eventEndSample, eventStartSample, feeder.name]);
+
+  const channels = spectrum?.[signalType] ?? [];
+  const chartData = useMemo<ChartData<"bar", (number | null)[], string>>(
+    () => ({
+      labels: (spectrum?.harmonicOrders ?? []).map((order) => `${order}`),
+      datasets: channels.map((channel) => ({
+        label: channel.name,
+        data: channel.harmonicPercent,
+        backgroundColor: channelColor(channel.name),
+        borderRadius: 3,
+        maxBarThickness: 18,
+      })),
+    }),
+    [channels, spectrum?.harmonicOrders],
+  );
+  const chartOptions = useMemo<ChartOptions<"bar">>(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { color: "#53657a", boxWidth: 8, boxHeight: 8, font: { size: 9 } },
+        },
+        tooltip: {
+          callbacks: {
+            label: (context) =>
+              `${context.dataset.label}: ${Number(context.parsed.y).toLocaleString("id-ID", {
+                maximumFractionDigits: 2,
+              })}%`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          title: { display: true, text: "Orde", color: "#53657a", font: { size: 9 } },
+          ticks: { color: "#53657a", font: { size: 9 }, maxTicksLimit: 7, maxRotation: 0 },
+          grid: { display: false },
+        },
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "% fund.", color: "#53657a", font: { size: 9 } },
+          ticks: {
+            color: "#53657a",
+            font: { size: 9 },
+            maxTicksLimit: 5,
+            callback: (value) => `${value}%`,
+          },
+          grid: { color: "rgba(80, 100, 120, 0.14)" },
+        },
+      },
+    }),
+    [],
+  );
+
+  return (
+    <section className="panel harmonic-panel" aria-labelledby="harmonic-title">
+      <header className="harmonic-heading">
+        <div>
+          <div className="eyebrow">SPEKTRUM FREKUENSI</div>
+          <h2 id="harmonic-title">Harmonisa per fasa</h2>
+          <p>Orde 2–10 relatif terhadap fundamental; THD dihitung dari orde yang ditampilkan.</p>
+        </div>
+        <div className="harmonic-signal-switch" role="group" aria-label="Pilih jenis sinyal harmonisa">
+          <button
+            type="button"
+            className={signalType === "voltage" ? "active" : ""}
+            aria-pressed={signalType === "voltage"}
+            onClick={() => setSignalType("voltage")}
+          >
+            Tegangan
+          </button>
+          <button
+            type="button"
+            className={signalType === "current" ? "active" : ""}
+            aria-pressed={signalType === "current"}
+            onClick={() => setSignalType("current")}
+          >
+            Arus
+          </button>
+        </div>
+      </header>
+
+      {error ? (
+        <p className="harmonic-message" role="status">{error}</p>
+      ) : !spectrum ? (
+        <p className="harmonic-message" role="status">Menghitung spektrum harmonisa dari sampel rekaman...</p>
+      ) : (
+        <>
+          <div className="harmonic-thd-groups">
+            {[
+              { title: "THD tegangan", channels: spectrum.voltage },
+              { title: "THD arus", channels: spectrum.current },
+            ].map((group) => (
+              <section className="harmonic-thd-group" aria-label={group.title} key={group.title}>
+                <h3>{group.title}</h3>
+                <div className="harmonic-thd-list">
+                  {group.channels.map((channel) => (
+                    <div className="harmonic-thd" key={channel.name}>
+                      <span className="waveform-color-dot" style={{ color: channelColor(channel.name) }} />
+                      <span>{channel.name}</span>
+                      <strong>
+                        {channel.thdPercent === null
+                          ? "—"
+                          : `${channel.thdPercent.toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+          <div className="harmonic-chart">
+            {channels.some((channel) => channel.thdPercent !== null) ? (
+              <Bar data={chartData} options={chartOptions} />
+            ) : (
+              <p className="harmonic-message">
+                Komponen fundamental tidak terdeteksi pada rentang ini; THD tidak dapat dihitung.
+              </p>
+            )}
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -795,7 +1437,7 @@ function WaveformPlot({
     maintainAspectRatio: false,
     animation: false,
     normalized: true,
-    layout: { padding: { top: 8, bottom: 8 } },
+    layout: { padding: { top: 12, bottom: 12 } },
     interaction: { intersect: false, mode: "nearest", axis: "x" },
     plugins: {
       legend: { display: false },
@@ -848,7 +1490,12 @@ function WaveformPlot({
       y: {
         grid: { color: "rgba(148, 163, 184, 0.12)" },
         grace: "8%",
-        ticks: { color: "#8f9db0", maxTicksLimit: 3, padding: 5 },
+        ticks: {
+          color: "#8f9db0",
+          maxTicksLimit: 3,
+          padding: 2,
+          font: { size: 8 },
+        },
         afterFit: (scale) => {
           scale.width = 62;
         },

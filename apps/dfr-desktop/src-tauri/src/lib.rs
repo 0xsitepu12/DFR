@@ -1,11 +1,11 @@
 use std::sync::Mutex;
 
 use dfr_core::analysis::{
-    classify::{classify, FaultType, PhaseCurrents},
-    locate::{locate, FaultLoopInputs, LocateError, LocateResult, LineParameters},
+    classify::{FaultType, PhaseCurrents, classify},
+    locate::{FaultLoopInputs, LineParameters, LocateError, LocateResult, locate},
 };
 use dfr_core::feeder::{detect_feeders, incomplete_feeders};
-use dfr_core::model::Recording;
+use dfr_core::model::{AnalogChannel, Recording};
 use serde::Serialize;
 use tauri::State;
 
@@ -75,6 +75,73 @@ struct WavePoint {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ChecklistMetrics {
+    baseline_start_sample: usize,
+    baseline_end_sample: usize,
+    event_start_sample: usize,
+    event_end_sample: usize,
+    voltage: Vec<VoltageRmsChange>,
+    current: Vec<CurrentRmsChange>,
+    ground: ChannelRmsChange,
+    ground_fundamental_magnitude_by_cycle: Vec<Option<f64>>,
+    ground_fundamental_rms_by_cycle: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelRmsChange {
+    name: String,
+    unit: String,
+    baseline_rms: f64,
+    event_rms: f64,
+    delta_rms: f64,
+    change_percent: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VoltageRmsChange {
+    name: String,
+    unit: String,
+    baseline_rms: f64,
+    event_rms: f64,
+    delta_rms: f64,
+    change_percent: Option<f64>,
+    ripple_percent: Option<f64>,
+    ripple_percent_by_cycle: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CurrentRmsChange {
+    name: String,
+    unit: String,
+    baseline_rms: f64,
+    event_rms: f64,
+    delta_rms: f64,
+    change_percent: Option<f64>,
+    fundamental_rms_by_cycle: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HarmonicSpectrum {
+    harmonic_orders: Vec<usize>,
+    voltage: Vec<HarmonicChannel>,
+    current: Vec<HarmonicChannel>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HarmonicChannel {
+    name: String,
+    unit: String,
+    harmonic_percent: Vec<Option<f64>>,
+    thd_percent: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AnalysisSummary {
     fault_type: String,
     severity: &'static str,
@@ -118,13 +185,18 @@ fn load_record(path: String, state: State<'_, AppState>) -> Result<RecordSummary
                 max_value: channel.max_value,
                 digital: false,
             })
-            .chain(record.digital_channels.iter().map(|channel| ChannelSummary {
-                name: channel.name.clone(),
-                unit: String::new(),
-                min_value: 0.0,
-                max_value: 1.0,
-                digital: true,
-            }))
+            .chain(
+                record
+                    .digital_channels
+                    .iter()
+                    .map(|channel| ChannelSummary {
+                        name: channel.name.clone(),
+                        unit: String::new(),
+                        min_value: 0.0,
+                        max_value: 1.0,
+                        digital: true,
+                    }),
+            )
             .collect(),
         feeders: feeders
             .into_iter()
@@ -153,7 +225,10 @@ fn load_record(path: String, state: State<'_, AppState>) -> Result<RecordSummary
 }
 
 #[tauri::command]
-fn get_waveforms(feeder_name: String, state: State<'_, AppState>) -> Result<Vec<WaveSeries>, String> {
+fn get_waveforms(
+    feeder_name: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<WaveSeries>, String> {
     let recording = state
         .recording
         .lock()
@@ -190,6 +265,228 @@ fn get_waveforms(feeder_name: String, state: State<'_, AppState>) -> Result<Vec<
         })
     })
     .collect()
+}
+
+#[tauri::command]
+fn measure_checklist_signals(
+    feeder_name: String,
+    event_start_sample: usize,
+    event_end_sample: usize,
+    state: State<'_, AppState>,
+) -> Result<ChecklistMetrics, String> {
+    let recording = state
+        .recording
+        .lock()
+        .map_err(|_| "Status rekaman tidak tersedia.".to_string())?;
+    let recording = recording
+        .as_ref()
+        .ok_or_else(|| "Buka rekaman DFR terlebih dahulu.".to_string())?;
+    if !recording.sample_rate_hz.is_finite()
+        || recording.sample_rate_hz <= 0.0
+        || !recording.line_frequency_hz.is_finite()
+        || recording.line_frequency_hz <= 0.0
+    {
+        return Err("Frekuensi rekaman tidak valid untuk menghitung satu siklus.".to_string());
+    }
+    if event_start_sample >= recording.sample_count
+        || event_end_sample >= recording.sample_count
+        || event_start_sample >= event_end_sample
+    {
+        return Err("Rentang kejadian tidak valid. Geser kedua penanda pada grafik.".to_string());
+    }
+
+    let samples_per_cycle =
+        (recording.sample_rate_hz / recording.line_frequency_hz).round() as usize;
+    if samples_per_cycle == 0 {
+        return Err("Jumlah sampel per siklus tidak valid.".to_string());
+    }
+    if event_end_sample - event_start_sample + 1 < samples_per_cycle {
+        return Err("Rentang kejadian harus mencakup minimal satu siklus.".to_string());
+    }
+    let baseline_start_sample = event_start_sample
+        .checked_sub(samples_per_cycle)
+        .ok_or_else(|| "Data sebelum awal rentang belum mencakup satu siklus.".to_string())?;
+    let baseline = baseline_start_sample..event_start_sample;
+    let event = event_start_sample..=event_end_sample;
+
+    let feeder = detect_feeders(recording)
+        .into_iter()
+        .find(|feeder| feeder.name == feeder_name)
+        .ok_or_else(|| "Feeder tidak ditemukan dalam rekaman.".to_string())?;
+    let ground_channel = recording
+        .analog(&feeder.ground)
+        .ok_or_else(|| format!("Channel {} tidak tersedia.", feeder.ground))?;
+    if ground_channel.samples.len() < recording.sample_count {
+        return Err(format!(
+            "Jumlah sampel channel {} tidak mencukupi untuk rentang yang dipilih.",
+            feeder.ground
+        ));
+    }
+    let ground_spectrum =
+        spectral_metrics_by_cycle(&ground_channel.samples[event.clone()], samples_per_cycle)?;
+    let ground_fundamental_magnitude_by_cycle = ground_spectrum
+        .iter()
+        .map(|cycle| cycle.map(|metrics| metrics.fundamental_rms * std::f64::consts::SQRT_2))
+        .collect();
+    let ground_fundamental_rms_by_cycle = ground_spectrum
+        .iter()
+        .map(|cycle| cycle.map(|metrics| metrics.fundamental_rms))
+        .collect();
+    let ground = measure_channel_rms_change(
+        ground_channel,
+        &ground_channel.samples[baseline.clone()],
+        &ground_channel.samples[event.clone()],
+    )?;
+
+    let measure_voltage_channels = |names: [&str; 3]| -> Result<Vec<VoltageRmsChange>, String> {
+        names
+            .into_iter()
+            .map(|name| {
+                let channel = recording
+                    .analog(name)
+                    .ok_or_else(|| format!("Channel {name} tidak tersedia."))?;
+                if channel.samples.len() < recording.sample_count {
+                    return Err(format!(
+                        "Jumlah sampel channel {name} tidak mencukupi untuk rentang yang dipilih."
+                    ));
+                }
+                measure_voltage_rms_change(
+                    channel,
+                    &channel.samples[baseline.clone()],
+                    &channel.samples[event.clone()],
+                    samples_per_cycle,
+                )
+            })
+            .collect()
+    };
+    let measure_current_channels = |names: [&str; 3]| -> Result<Vec<CurrentRmsChange>, String> {
+        names
+            .into_iter()
+            .map(|name| {
+                let channel = recording
+                    .analog(name)
+                    .ok_or_else(|| format!("Channel {name} tidak tersedia."))?;
+                if channel.samples.len() < recording.sample_count {
+                    return Err(format!(
+                        "Jumlah sampel channel {name} tidak mencukupi untuk rentang yang dipilih."
+                    ));
+                }
+                measure_current_rms_change(
+                    channel,
+                    &channel.samples[baseline.clone()],
+                    &channel.samples[event.clone()],
+                    samples_per_cycle,
+                )
+            })
+            .collect()
+    };
+
+    Ok(ChecklistMetrics {
+        baseline_start_sample,
+        baseline_end_sample: event_start_sample - 1,
+        event_start_sample,
+        event_end_sample,
+        voltage: measure_voltage_channels([
+            feeder.vr.as_str(),
+            feeder.vs.as_str(),
+            feeder.vt.as_str(),
+        ])?,
+        current: measure_current_channels([
+            feeder.ir.as_str(),
+            feeder.is.as_str(),
+            feeder.it.as_str(),
+        ])?,
+        ground,
+        ground_fundamental_magnitude_by_cycle,
+        ground_fundamental_rms_by_cycle,
+    })
+}
+
+#[tauri::command]
+fn measure_harmonics(
+    feeder_name: String,
+    event_start_sample: usize,
+    event_end_sample: usize,
+    state: State<'_, AppState>,
+) -> Result<HarmonicSpectrum, String> {
+    let recording = state
+        .recording
+        .lock()
+        .map_err(|_| "Status rekaman tidak tersedia.".to_string())?;
+    let recording = recording
+        .as_ref()
+        .ok_or_else(|| "Buka rekaman DFR terlebih dahulu.".to_string())?;
+    if !recording.sample_rate_hz.is_finite()
+        || recording.sample_rate_hz <= 0.0
+        || !recording.line_frequency_hz.is_finite()
+        || recording.line_frequency_hz <= 0.0
+    {
+        return Err("Frekuensi rekaman tidak valid untuk menghitung harmonisa.".to_string());
+    }
+    if event_start_sample >= recording.sample_count
+        || event_end_sample >= recording.sample_count
+        || event_start_sample >= event_end_sample
+    {
+        return Err("Rentang harmonisa tidak valid. Geser kedua penanda pada grafik.".to_string());
+    }
+
+    let samples_per_cycle =
+        (recording.sample_rate_hz / recording.line_frequency_hz).round() as usize;
+    if samples_per_cycle == 0 {
+        return Err("Jumlah sampel per siklus tidak valid.".to_string());
+    }
+    let event = event_start_sample..=event_end_sample;
+    if event_end_sample - event_start_sample + 1 < samples_per_cycle {
+        return Err("Rentang harmonisa harus mencakup minimal satu siklus.".to_string());
+    }
+
+    let feeder = detect_feeders(recording)
+        .into_iter()
+        .find(|feeder| feeder.name == feeder_name)
+        .ok_or_else(|| "Feeder tidak ditemukan dalam rekaman.".to_string())?;
+    let harmonic_orders =
+        (2..=MAX_HARMONIC_ORDER.min((samples_per_cycle - 1) / 2)).collect::<Vec<_>>();
+    if harmonic_orders.is_empty() {
+        return Err(
+            "Sampling rate terlalu rendah untuk menghitung harmonisa orde kedua.".to_string(),
+        );
+    }
+
+    let (voltage, current) = {
+        let measure_channels = |names: [&str; 3]| -> Result<Vec<HarmonicChannel>, String> {
+            names
+                .into_iter()
+                .map(|name| {
+                    let channel = recording
+                        .analog(name)
+                        .ok_or_else(|| format!("Channel {name} tidak tersedia."))?;
+                    let samples = channel
+                        .samples
+                        .get(event.clone())
+                        .ok_or_else(|| format!("Sampel channel {name} tidak mencukupi."))?;
+                    let (harmonic_percent, thd_percent) =
+                        measure_harmonic_content(samples, samples_per_cycle, &harmonic_orders)?;
+                    Ok(HarmonicChannel {
+                        name: channel.name.clone(),
+                        unit: channel.unit.clone(),
+                        harmonic_percent,
+                        thd_percent,
+                    })
+                })
+                .collect()
+        };
+
+        (
+            measure_channels([feeder.vr.as_str(), feeder.vs.as_str(), feeder.vt.as_str()])?,
+            measure_channels([feeder.ir.as_str(), feeder.is.as_str(), feeder.it.as_str()])?,
+        )
+    };
+
+    Ok(HarmonicSpectrum {
+        harmonic_orders,
+        voltage,
+        current,
+    })
 }
 
 #[tauri::command]
@@ -311,6 +608,231 @@ fn location_summary(result: LocateResult) -> LocationSummary {
     }
 }
 
+fn measure_channel_rms_change(
+    channel: &AnalogChannel,
+    baseline_samples: &[f32],
+    event_samples: &[f32],
+) -> Result<ChannelRmsChange, String> {
+    let baseline_rms = rms(baseline_samples)?;
+    let event_rms = rms(event_samples)?;
+    let delta_rms = event_rms - baseline_rms;
+    let change_percent = (baseline_rms > f64::EPSILON).then_some(delta_rms / baseline_rms * 100.0);
+
+    Ok(ChannelRmsChange {
+        name: channel.name.clone(),
+        unit: channel.unit.clone(),
+        baseline_rms,
+        event_rms,
+        delta_rms,
+        change_percent,
+    })
+}
+
+fn measure_voltage_rms_change(
+    channel: &AnalogChannel,
+    baseline_samples: &[f32],
+    event_samples: &[f32],
+    samples_per_cycle: usize,
+) -> Result<VoltageRmsChange, String> {
+    let change = measure_channel_rms_change(channel, baseline_samples, event_samples)?;
+    let spectrum = spectral_metrics_by_cycle(event_samples, samples_per_cycle)?;
+    let ripple_percent_by_cycle = spectrum
+        .iter()
+        .map(|cycle| cycle.map(|metrics| metrics.non_fundamental_percent))
+        .collect::<Vec<_>>();
+    let ripple_percent = ripple_percent_by_cycle
+        .iter()
+        .filter_map(|value| *value)
+        .reduce(f64::max);
+
+    Ok(VoltageRmsChange {
+        name: change.name,
+        unit: change.unit,
+        baseline_rms: change.baseline_rms,
+        event_rms: change.event_rms,
+        delta_rms: change.delta_rms,
+        change_percent: change.change_percent,
+        ripple_percent,
+        ripple_percent_by_cycle,
+    })
+}
+
+fn measure_current_rms_change(
+    channel: &AnalogChannel,
+    baseline_samples: &[f32],
+    event_samples: &[f32],
+    samples_per_cycle: usize,
+) -> Result<CurrentRmsChange, String> {
+    let change = measure_channel_rms_change(channel, baseline_samples, event_samples)?;
+    let spectrum = spectral_metrics_by_cycle(event_samples, samples_per_cycle)?;
+
+    Ok(CurrentRmsChange {
+        name: change.name,
+        unit: change.unit,
+        baseline_rms: change.baseline_rms,
+        event_rms: change.event_rms,
+        delta_rms: change.delta_rms,
+        change_percent: change.change_percent,
+        fundamental_rms_by_cycle: spectrum
+            .iter()
+            .map(|cycle| cycle.map(|metrics| metrics.fundamental_rms))
+            .collect(),
+    })
+}
+
+#[derive(Clone, Copy)]
+struct CycleSpectralMetrics {
+    fundamental_rms: f64,
+    non_fundamental_percent: f64,
+}
+
+const MAX_HARMONIC_ORDER: usize = 10;
+
+fn measure_harmonic_content(
+    samples: &[f32],
+    samples_per_cycle: usize,
+    harmonic_orders: &[usize],
+) -> Result<(Vec<Option<f64>>, Option<f64>), String> {
+    if samples_per_cycle == 0 {
+        return Err("Jumlah sampel per siklus tidak valid untuk menghitung harmonisa.".to_string());
+    }
+    let cycles = samples.chunks_exact(samples_per_cycle);
+    if cycles.len() == 0 {
+        return Err("Rentang harmonisa harus mencakup minimal satu siklus.".to_string());
+    }
+
+    let mut fundamental_square_sum = 0.0;
+    let mut harmonic_square_sums = vec![0.0; harmonic_orders.len()];
+    let mut valid_cycle_count = 0usize;
+
+    for cycle in cycles {
+        if cycle.iter().any(|sample| !sample.is_finite()) {
+            return Err("Sampel tidak valid ditemukan saat menghitung harmonisa.".to_string());
+        }
+        let count = cycle.len() as f64;
+        let mean = cycle.iter().map(|sample| *sample as f64).sum::<f64>() / count;
+        let mut cycle_magnitudes = Vec::with_capacity(harmonic_orders.len() + 1);
+        for order in std::iter::once(&1usize).chain(harmonic_orders.iter()) {
+            let mut real = 0.0;
+            let mut imaginary = 0.0;
+            for (index, sample) in cycle.iter().enumerate() {
+                let angle = 2.0 * std::f64::consts::PI * *order as f64 * index as f64 / count;
+                let centered = *sample as f64 - mean;
+                real += centered * angle.cos();
+                imaginary -= centered * angle.sin();
+            }
+            let rms_magnitude = 2.0 / count * real.hypot(imaginary) / std::f64::consts::SQRT_2;
+            cycle_magnitudes.push(rms_magnitude);
+        }
+
+        if cycle_magnitudes[0] <= f64::EPSILON {
+            continue;
+        }
+        fundamental_square_sum += cycle_magnitudes[0].powi(2);
+        for (sum, magnitude) in harmonic_square_sums.iter_mut().zip(&cycle_magnitudes[1..]) {
+            *sum += magnitude.powi(2);
+        }
+        valid_cycle_count += 1;
+    }
+
+    if valid_cycle_count == 0 {
+        return Ok((vec![None; harmonic_orders.len()], None));
+    }
+
+    let fundamental_rms = (fundamental_square_sum / valid_cycle_count as f64).sqrt();
+    let harmonic_rms = harmonic_square_sums
+        .iter()
+        .map(|sum| (sum / valid_cycle_count as f64).sqrt())
+        .collect::<Vec<_>>();
+    let harmonic_percent = harmonic_rms
+        .iter()
+        .map(|magnitude| Some(magnitude / fundamental_rms * 100.0))
+        .collect::<Vec<_>>();
+    let thd_percent = Some(
+        harmonic_rms
+            .iter()
+            .map(|magnitude| magnitude.powi(2))
+            .sum::<f64>()
+            .sqrt()
+            / fundamental_rms
+            * 100.0,
+    );
+
+    Ok((harmonic_percent, thd_percent))
+}
+
+fn spectral_metrics_by_cycle(
+    samples: &[f32],
+    samples_per_cycle: usize,
+) -> Result<Vec<Option<CycleSpectralMetrics>>, String> {
+    if samples_per_cycle == 0 {
+        return Err("Jumlah sampel per siklus tidak valid untuk menghitung ripple.".to_string());
+    }
+
+    samples
+        .chunks_exact(samples_per_cycle)
+        .map(|cycle| {
+            if cycle.iter().any(|sample| !sample.is_finite()) {
+                return Err("Sampel tidak valid ditemukan saat menghitung ripple.".to_string());
+            }
+
+            let count = cycle.len() as f64;
+            let mean = cycle.iter().map(|sample| *sample as f64).sum::<f64>() / count;
+            let mut real = 0.0;
+            let mut imaginary = 0.0;
+            for (index, sample) in cycle.iter().enumerate() {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / count;
+                let centered = *sample as f64 - mean;
+                real += centered * angle.cos();
+                imaginary -= centered * angle.sin();
+            }
+            let scale = 2.0 / count;
+            real *= scale;
+            imaginary *= scale;
+            let fundamental_rms =
+                (real * real + imaginary * imaginary).sqrt() / std::f64::consts::SQRT_2;
+            if fundamental_rms <= f64::EPSILON {
+                return Ok(None);
+            }
+
+            let residual_mean_square = cycle
+                .iter()
+                .enumerate()
+                .map(|(index, sample)| {
+                    let angle = 2.0 * std::f64::consts::PI * index as f64 / count;
+                    let fundamental = mean + real * angle.cos() - imaginary * angle.sin();
+                    let residual = *sample as f64 - fundamental;
+                    residual * residual
+                })
+                .sum::<f64>()
+                / count;
+            Ok(Some(CycleSpectralMetrics {
+                fundamental_rms,
+                non_fundamental_percent: residual_mean_square.sqrt() / fundamental_rms * 100.0,
+            }))
+        })
+        .collect()
+}
+
+fn rms(samples: &[f32]) -> Result<f64, String> {
+    if samples.is_empty() {
+        return Err("Rentang sampel kosong untuk menghitung RMS.".to_string());
+    }
+    if samples.iter().any(|sample| !sample.is_finite()) {
+        return Err("Sampel tidak valid ditemukan pada rentang RMS.".to_string());
+    }
+
+    let mean_square = samples
+        .iter()
+        .map(|sample| {
+            let value = *sample as f64;
+            value * value
+        })
+        .sum::<f64>()
+        / samples.len() as f64;
+    Ok(mean_square.sqrt())
+}
+
 fn decimate_waveform(samples: &[f32], sample_interval_ms: f64) -> Vec<WavePoint> {
     if samples.len() <= MAX_WAVE_POINTS {
         return samples
@@ -384,6 +906,102 @@ mod tests {
         assert_eq!(points.last().map(|point| point.y), Some(3.0));
         assert!(points.len() <= MAX_WAVE_POINTS * 2 + 1);
     }
+
+    #[test]
+    fn rms_change_reports_signed_delta_and_percentage() {
+        let channel = AnalogChannel {
+            name: "IR".to_string(),
+            unit: "A".to_string(),
+            samples: Vec::new(),
+            min_value: -10.0,
+            max_value: 10.0,
+        };
+
+        let result = measure_channel_rms_change(&channel, &[1.0, -1.0], &[2.0, -2.0])
+            .expect("finite samples should produce RMS values");
+
+        assert_eq!(result.baseline_rms, 1.0);
+        assert_eq!(result.event_rms, 2.0);
+        assert_eq!(result.delta_rms, 1.0);
+        assert_eq!(result.change_percent, Some(100.0));
+    }
+
+    #[test]
+    fn rms_change_does_not_invent_percentage_for_zero_baseline() {
+        let channel = AnalogChannel {
+            name: "IR".to_string(),
+            unit: "A".to_string(),
+            samples: Vec::new(),
+            min_value: -10.0,
+            max_value: 10.0,
+        };
+
+        let result = measure_channel_rms_change(&channel, &[0.0, 0.0], &[1.0, -1.0])
+            .expect("finite samples should produce RMS values");
+
+        assert_eq!(result.delta_rms, 1.0);
+        assert_eq!(result.change_percent, None);
+    }
+
+    #[test]
+    fn ripple_ratio_ignores_fundamental_only_and_detects_harmonic_residual() {
+        let samples_per_cycle = 20;
+        let clean_cycle = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                angle.cos() as f32
+            })
+            .collect::<Vec<_>>();
+        let distorted_cycle = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos() + 0.2 * (3.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+
+        let clean_ripple = spectral_metrics_by_cycle(&clean_cycle, samples_per_cycle)
+            .expect("finite cycle should be measured")[0]
+            .expect("nonzero fundamental should have a ratio")
+            .non_fundamental_percent;
+        let distorted_ripple = spectral_metrics_by_cycle(&distorted_cycle, samples_per_cycle)
+            .expect("finite cycle should be measured")[0]
+            .expect("nonzero fundamental should have a ratio")
+            .non_fundamental_percent;
+
+        assert!(clean_ripple < 0.001);
+        assert!((19.0..21.0).contains(&distorted_ripple));
+    }
+
+    #[test]
+    fn harmonic_measurement_reports_orders_and_thd_from_selected_cycles() {
+        let samples_per_cycle = 100;
+        let samples = (0..samples_per_cycle * 3)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * (index % samples_per_cycle) as f64
+                    / samples_per_cycle as f64;
+                (angle.cos() + 0.1 * (2.0 * angle).cos() + 0.2 * (4.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+
+        let (harmonics, thd) = measure_harmonic_content(&samples, samples_per_cycle, &[2, 3, 4, 5])
+            .expect("harmonic spectrum should be measured");
+
+        assert!((harmonics[0].expect("2nd harmonic") - 10.0).abs() < 0.01);
+        assert!(harmonics[1].expect("3rd harmonic") < 0.01);
+        assert!((harmonics[2].expect("4th harmonic") - 20.0).abs() < 0.01);
+        assert!((thd.expect("THD") - 500.0_f64.sqrt()).abs() < 0.02);
+    }
+
+    #[test]
+    fn harmonic_measurement_leaves_zero_fundamental_unavailable() {
+        let samples = vec![0.0; 100];
+
+        let (harmonics, thd) =
+            measure_harmonic_content(&samples, 100, &[2, 3]).expect("finite samples are valid");
+
+        assert_eq!(harmonics, vec![None, None]);
+        assert_eq!(thd, None);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -395,6 +1013,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_record,
             get_waveforms,
+            measure_checklist_signals,
+            measure_harmonics,
             analyze_record
         ])
         .run(tauri::generate_context!())

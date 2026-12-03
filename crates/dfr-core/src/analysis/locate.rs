@@ -126,6 +126,68 @@ mod tests {
 
         assert!(matches!(result, Err(LocateError::UnconfirmedFaultLoop)));
     }
+
+    #[test]
+    fn zero_current_phasor_returns_insufficient_samples() {
+        let voltage = (0..20)
+            .map(|index| (2.0 * std::f64::consts::PI * index as f64 / 20.0).cos() as f32)
+            .collect::<Vec<_>>();
+        let zero_current = vec![0.0; 20];
+        let inputs = FaultLoopInputs {
+            vr: &voltage,
+            vs: &voltage,
+            vt: &voltage,
+            ir: &zero_current,
+            is: &zero_current,
+            it: &zero_current,
+        };
+        let line = LineParameters {
+            length_km: 100.0,
+            x1_ohm_per_km: 0.4,
+        };
+
+        let result = locate(
+            &FaultType::SinglePhaseToGround(Phase::R),
+            &inputs,
+            1000.0,
+            50.0,
+            19,
+            &line,
+        );
+
+        assert!(matches!(result, Err(LocateError::InsufficientSamples)));
+    }
+
+    #[test]
+    fn non_finite_phasor_returns_insufficient_samples() {
+        let invalid_voltage = vec![f32::NAN; 20];
+        let current = (0..20)
+            .map(|index| (2.0 * std::f64::consts::PI * index as f64 / 20.0).cos() as f32)
+            .collect::<Vec<_>>();
+        let inputs = FaultLoopInputs {
+            vr: &invalid_voltage,
+            vs: &current,
+            vt: &current,
+            ir: &current,
+            is: &current,
+            it: &current,
+        };
+        let line = LineParameters {
+            length_km: 100.0,
+            x1_ohm_per_km: 0.4,
+        };
+
+        let result = locate(
+            &FaultType::SinglePhaseToGround(Phase::R),
+            &inputs,
+            1000.0,
+            50.0,
+            19,
+            &line,
+        );
+
+        assert!(matches!(result, Err(LocateError::InsufficientSamples)));
+    }
 }
 
 fn finish(
@@ -134,9 +196,22 @@ fn finish(
     line: &LineParameters,
 ) -> Result<LocateResult, LocateError> {
     let (v, i) = v.zip(i).ok_or(LocateError::InsufficientSamples)?;
+    if [v.re, v.im, i.re, i.im, line.length_km, line.x1_ohm_per_km]
+        .iter()
+        .any(|value| !value.is_finite())
+        || i.re.hypot(i.im) <= f64::EPSILON
+        || line.length_km <= 0.0
+        || line.x1_ohm_per_km <= 0.0
+    {
+        return Err(LocateError::InsufficientSamples);
+    }
+
     let z_apparent = divide(v, i);
     let distance_km = z_apparent.im / line.x1_ohm_per_km;
     let percent_of_line = distance_km / line.length_km * 100.0;
+    if !distance_km.is_finite() || !percent_of_line.is_finite() {
+        return Err(LocateError::InsufficientSamples);
+    }
     let outside_line = distance_km < 0.0 || distance_km > line.length_km;
 
     Ok(LocateResult {

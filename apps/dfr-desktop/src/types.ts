@@ -48,6 +48,49 @@ export interface WaveSeries {
   points: WavePoint[];
 }
 
+export interface ChecklistMetrics {
+  baselineStartSample: number;
+  baselineEndSample: number;
+  eventStartSample: number;
+  eventEndSample: number;
+  voltage: VoltageRmsChange[];
+  current: CurrentRmsChange[];
+  ground: ChannelRmsChange;
+  groundFundamentalMagnitudeByCycle: (number | null)[];
+  groundFundamentalRmsByCycle: (number | null)[];
+}
+
+export interface HarmonicSpectrum {
+  harmonicOrders: number[];
+  voltage: HarmonicChannel[];
+  current: HarmonicChannel[];
+}
+
+export interface HarmonicChannel {
+  name: string;
+  unit: string;
+  harmonicPercent: (number | null)[];
+  thdPercent: number | null;
+}
+
+export interface VoltageRmsChange extends ChannelRmsChange {
+  ripplePercent: number | null;
+  ripplePercentByCycle: (number | null)[];
+}
+
+export interface CurrentRmsChange extends ChannelRmsChange {
+  fundamentalRmsByCycle: (number | null)[];
+}
+
+export interface ChannelRmsChange {
+  name: string;
+  unit: string;
+  baselineRms: number;
+  eventRms: number;
+  deltaRms: number;
+  changePercent: number | null;
+}
+
 export interface AnalysisSummary {
   faultType: string;
   severity: "normal" | "warning" | "danger";

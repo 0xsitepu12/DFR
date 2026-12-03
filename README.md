@@ -114,14 +114,23 @@ variasi skema yang belum tercakup.
 ![Flow chart analisa DFR](assets/analysis/flow-chart-analisa-dfr.png)
 
 Diagram ini menjadi referensi domain untuk pengembangan analisis penyebab gangguan: petir,
-kontak pohon/hewan, USF, flying object, dan sagging konduktor. Diagram ditampilkan sebagai
-panduan visual di tab Analisis. Kriteria yang tertulis mencakup aktivitas `IN`/ripple tiga
-fasa, kenaikan `IN` selama minimal 120 ms dengan arus tanah 0,6–0,9 pu, harmonik orde 2/4/6
-dan THD, serta pembebanan pra-gangguan minimal 80%.
+kontak pohon/hewan, USF, flying object, dan sagging konduktor. Diagram ini hanya disimpan
+sebagai dokumentasi; antarmuka menampilkan checklist dalam bentuk tabel ringkas. Kriteria
+referensi mencakup aktivitas `IN`/ripple tiga fasa, kenaikan `IN` selama minimal 120 ms dengan
+arus tanah 0,6–0,9 pu, harmonik orde 2/4/6 dan THD, serta pembebanan pra-gangguan minimal 80%.
 
-Alur tersebut belum diterapkan sebagai klasifikasi otomatis. Definisi pengukuran, basis pu,
-ambang harmonik, dan arti setiap cabang perlu divalidasi terhadap rekaman DFR/LDS dan data
-proteksi feeder sebelum hasilnya dipakai sebagai diagnosis.
+Tab Data Pengukuran menampilkan RMS arus/tegangan sebelum dan selama rentang kejadian, nilai
+perubahannya, IN, ripple tegangan tiga fasa, beban pra-gangguan, durasi IN 0,6–0,9 pu, dan
+unbalance/arus fasa rendah. Tab Grafik menampilkan spektrum batang harmonisa orde 2–10 dan THD
+berdasarkan orde yang ditampilkan untuk tiap fasa tegangan atau arus pada rentang penanda terpilih.
+Aktivitas petir tetap diisi manual; klasifikasi harmonisa orde 2/4/6 dan THD masih memerlukan
+pemeriksaan manual.
+Ambang awal yang dipakai adalah 10% untuk perubahan/ripple dan unbalance, 10% arus nominal
+untuk mendefinisikan arus fasa rendah, serta arus nominal sebagai basis pu.
+
+Hasil otomatis ini merupakan indikasi awal, bukan diagnosis proteksi. Rentang pengukuran,
+ambang, basis pu, harmonik, dan arti setiap cabang perlu divalidasi terhadap rekaman DFR/LDS
+serta data proteksi feeder sebelum dipakai sebagai kesimpulan teknis.
 
 ## Menambah format DFR lain
 
