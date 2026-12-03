@@ -760,6 +760,39 @@ input[type="range"] {
   gap: 7px;
 }
 
+.duration-readout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(14, 25, 40, 0.72);
+  color: var(--muted);
+  font-family: "DM Mono", Consolas, monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.duration-readout strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
+.duration-marker-label {
+  color: var(--muted);
+}
+
+.duration-marker-label.marker-start::first-letter {
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.duration-marker-label.marker-end::first-letter {
+  color: var(--amber);
+}
+
 .waveform-stack {
   display: flex;
   width: 100%;
@@ -919,6 +952,14 @@ input[type="range"] {
   .waveform-toolbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .zoom-actions {
+    flex-wrap: wrap;
+  }
+
+  .duration-readout {
+    order: -1;
   }
 
   .waveform-page {

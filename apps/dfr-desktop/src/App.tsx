@@ -9,9 +9,12 @@ import {
   Tooltip,
   type ChartData,
   type ChartOptions,
+  type Plugin,
 } from "chart.js";
+import { getRelativePosition } from "chart.js/helpers";
 import zoomPlugin from "chartjs-plugin-zoom";
 import { Line } from "react-chartjs-2";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import AnalysisFlowchart from "./AnalysisFlowchart";
 import type {
   AnalysisSummary,
@@ -25,6 +28,10 @@ ChartJS.register(LinearScale, LineElement, PointElement, Tooltip, zoomPlugin);
 
 type ActiveTab = "analysis" | "waveform";
 type TimeBounds = [number, number] | null;
+type DurationMarkers = [number, number];
+type MarkerIndex = 0 | 1;
+
+const MARKER_COLORS = ["#1683c4", "#d17914"] as const;
 
 const CHANNEL_COLORS: Record<string, string> = {
   VR: "#dc4f4f",
@@ -66,6 +73,7 @@ function App() {
   const [waveforms, setWaveforms] = useState<WaveSeries[]>([]);
   const [analysis, setAnalysis] = useState<AnalysisSummary | null>(null);
   const [timeBounds, setTimeBounds] = useState<TimeBounds>(null);
+  const [durationMarkers, setDurationMarkers] = useState<DurationMarkers>([0, 0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -88,6 +96,12 @@ function App() {
     setTimeBounds(null);
     try {
       const summary = await invoke<RecordSummary>("load_record", { path });
+      const durationMs = Math.max(0, (summary.sampleCount - 1) / summary.sampleRateHz * 1000);
+      const triggerMs = summary.triggerSampleIndex / summary.sampleRateHz * 1000;
+      setDurationMarkers([
+        Math.max(0, triggerMs - 50),
+        Math.min(durationMs, triggerMs + 50),
+      ]);
       setRecord(summary);
       setSelectedFeeder(summary.feeders[0]?.name ?? "");
       setSample(summary.triggerSampleIndex);
@@ -444,6 +458,14 @@ function App() {
               feeder={feeder}
               waveforms={waveforms}
               timeBounds={timeBounds}
+              durationMarkers={durationMarkers}
+              onDurationMarkerChange={(index, value) => {
+                setDurationMarkers((previous) =>
+                  index === 0
+                    ? [Math.min(value, previous[1]), previous[1]]
+                    : [previous[0], Math.max(value, previous[0])],
+                );
+              }}
               onBoundsChange={updateTimeBounds}
               onZoom={zoomAll}
               onResetZoom={() => setTimeBounds(null)}
@@ -507,6 +529,8 @@ function WaveformPage({
   feeder,
   waveforms,
   timeBounds,
+  durationMarkers,
+  onDurationMarkerChange,
   onBoundsChange,
   onZoom,
   onResetZoom,
@@ -516,6 +540,8 @@ function WaveformPage({
   feeder: FeederSummary | null;
   waveforms: WaveSeries[];
   timeBounds: TimeBounds;
+  durationMarkers: DurationMarkers;
+  onDurationMarkerChange: (index: MarkerIndex, value: number) => void;
   onBoundsChange: (bounds: [number, number]) => void;
   onZoom: (factor: number) => void;
   onResetZoom: () => void;
@@ -549,6 +575,15 @@ function WaveformPage({
           </p>
         </div>
         <div className="zoom-actions">
+          <div className="duration-readout" aria-live="polite">
+            <span className="duration-marker-label marker-start">
+              Awal · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[0] / 1000)}
+            </span>
+            <strong>{((durationMarkers[1] - durationMarkers[0]) / 1000).toFixed(3)} s</strong>
+            <span className="duration-marker-label marker-end">
+              Akhir · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[1] / 1000)}
+            </span>
+          </div>
           <button className="button-subtle" onClick={() => onZoom(0.8)}>Zoom +</button>
           <button className="button-subtle" onClick={() => onZoom(1.25)}>Zoom −</button>
           <button className="button-subtle" onClick={onResetZoom}>Reset tampilan</button>
@@ -559,13 +594,15 @@ function WaveformPage({
           waveforms={waveforms}
           startEpoch={record.startEpochSecondsLocal}
           timeBounds={timeBounds}
+          durationMarkers={durationMarkers}
+          onDurationMarkerChange={onDurationMarkerChange}
           onBoundsChange={onBoundsChange}
         />
       ) : (
         <div className="panel loading-wave">Memuat waveform feeder...</div>
       )}
       <div className="waveform-hint">
-        Scroll untuk zoom waktu · Seret grafik untuk menggeser · Rentang waktu tersinkron pada semua channel
+        Seret kedua garis warna untuk mengukur durasi · Scroll untuk zoom · Rentang waktu dan penanda tersinkron pada semua channel
       </div>
     </section>
   );
@@ -575,11 +612,15 @@ function CombinedWaveformChart({
   waveforms,
   startEpoch,
   timeBounds,
+  durationMarkers,
+  onDurationMarkerChange,
   onBoundsChange,
 }: {
   waveforms: WaveSeries[];
   startEpoch: number;
   timeBounds: TimeBounds;
+  durationMarkers: DurationMarkers;
+  onDurationMarkerChange: (index: MarkerIndex, value: number) => void;
   onBoundsChange: (bounds: [number, number]) => void;
 }) {
   return (
@@ -590,8 +631,11 @@ function CombinedWaveformChart({
           series={series}
           startEpoch={startEpoch}
           timeBounds={timeBounds}
+          durationMarkers={durationMarkers}
+          onDurationMarkerChange={onDurationMarkerChange}
           onBoundsChange={onBoundsChange}
-          showXAxis={index === waveforms.length - 1}
+          showXAxis={index === 0 || index === waveforms.length - 1}
+          xAxisPosition={index === 0 ? "top" : "bottom"}
         />
       ))}
     </div>
@@ -602,20 +646,117 @@ function WaveformPlot({
   series,
   startEpoch,
   timeBounds,
+  durationMarkers,
+  onDurationMarkerChange,
   onBoundsChange,
   showXAxis,
+  xAxisPosition,
 }: {
   series: WaveSeries;
   startEpoch: number;
   timeBounds: TimeBounds;
+  durationMarkers: DurationMarkers;
+  onDurationMarkerChange: (index: MarkerIndex, value: number) => void;
   onBoundsChange: (bounds: [number, number]) => void;
   showXAxis: boolean;
+  xAxisPosition: "top" | "bottom";
 }) {
   const chartRef = useRef<ChartJS<"line"> | null>(null);
+  const durationMarkersRef = useRef(durationMarkers);
+  durationMarkersRef.current = durationMarkers;
+  const [draggingMarker, setDraggingMarker] = useState<MarkerIndex | null>(null);
   const color = channelColor(series.name);
   const duration = series.points.length
     ? series.points[series.points.length - 1].x
     : 0;
+  const markerPlugin = useMemo<Plugin<"line">>(() => ({
+    id: `duration-markers-${series.name}`,
+    afterDatasetsDraw: (chart) => {
+      const xScale = chart.scales.x;
+      if (!xScale || !chart.chartArea) return;
+      const { top, bottom, left, right } = chart.chartArea;
+      const { ctx } = chart;
+
+      for (const index of [0, 1] as const) {
+        const value = durationMarkersRef.current[index];
+        const x = xScale.getPixelForValue(value);
+        if (x < left || x > right) continue;
+
+        ctx.save();
+        ctx.strokeStyle = MARKER_COLORS[index];
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = MARKER_COLORS[index];
+        ctx.beginPath();
+        ctx.arc(x, top + 5, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    },
+  }), [series.name]);
+
+  useEffect(() => {
+    chartRef.current?.draw();
+  }, [durationMarkers]);
+
+  function pointerX(event: ReactPointerEvent<HTMLDivElement>) {
+    const chart = chartRef.current;
+    if (!chart) return null;
+    return getRelativePosition(event.nativeEvent, chart).x;
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    const chart = chartRef.current;
+    const x = pointerX(event);
+    if (!chart || x === null) return;
+    const firstDistance = Math.abs(chart.scales.x.getPixelForValue(durationMarkers[0]) - x);
+    const secondDistance = Math.abs(chart.scales.x.getPixelForValue(durationMarkers[1]) - x);
+    const nearest: MarkerIndex = firstDistance <= secondDistance ? 0 : 1;
+    if (Math.min(firstDistance, secondDistance) > 14) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDraggingMarker(nearest === 0 ? 0 : 1);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const chart = chartRef.current;
+    const x = pointerX(event);
+    if (!chart || x === null) return;
+
+    if (draggingMarker === null) {
+      const firstDistance = Math.abs(chart.scales.x.getPixelForValue(durationMarkers[0]) - x);
+      const secondDistance = Math.abs(chart.scales.x.getPixelForValue(durationMarkers[1]) - x);
+      event.currentTarget.style.cursor =
+        Math.min(firstDistance, secondDistance) <= 14 ? "ew-resize" : "";
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    const boundedX = Math.max(chart.chartArea.left, Math.min(chart.chartArea.right, x));
+    const valueAtPixel = chart.scales.x.getValueForPixel(boundedX);
+    if (valueAtPixel === undefined || !Number.isFinite(valueAtPixel)) return;
+    const value = Math.max(0, Math.min(duration, valueAtPixel));
+    onDurationMarkerChange(draggingMarker, value);
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (draggingMarker === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setDraggingMarker(null);
+  }
+
   const data = useMemo<ChartData<"line">>(() => ({
     datasets: [
       {
@@ -654,6 +795,7 @@ function WaveformPlot({
     maintainAspectRatio: false,
     animation: false,
     normalized: true,
+    layout: { padding: { top: 8, bottom: 8 } },
     interaction: { intersect: false, mode: "nearest", axis: "x" },
     plugins: {
       legend: { display: false },
@@ -691,12 +833,13 @@ function WaveformPlot({
     scales: {
       x: {
         type: "linear",
-        display: showXAxis,
+        position: xAxisPosition,
+        display: true,
         min: timeBounds?.[0],
         max: timeBounds?.[1],
         grid: { color: "rgba(148, 163, 184, 0.12)" },
         ticks: {
-          color: "#8f9db0",
+          color: showXAxis ? "#8f9db0" : "rgba(0, 0, 0, 0)",
           maxTicksLimit: 12,
           callback: (value) => formatStationTime(startEpoch + Number(value) / 1000),
         },
@@ -704,13 +847,14 @@ function WaveformPlot({
       },
       y: {
         grid: { color: "rgba(148, 163, 184, 0.12)" },
-        ticks: { color: "#8f9db0", maxTicksLimit: 4 },
+        grace: "8%",
+        ticks: { color: "#8f9db0", maxTicksLimit: 3, padding: 5 },
         afterFit: (scale) => {
           scale.width = 62;
         },
       },
     },
-  }), [duration, onBoundsChange, series.name, series.unit, startEpoch, timeBounds]);
+  }), [duration, onBoundsChange, series.name, series.unit, showXAxis, startEpoch, timeBounds, xAxisPosition]);
 
   return (
     <article className="waveform-row" aria-label={`Waveform ${series.name}`}>
@@ -719,8 +863,14 @@ function WaveformPlot({
         <strong>{series.name}</strong>
         <span>{series.unit}</span>
       </div>
-      <div className="waveform-chart">
-        <Line ref={chartRef} data={data} options={options} />
+      <div
+        className="waveform-chart"
+        onPointerDownCapture={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      >
+        <Line ref={chartRef} data={data} options={options} plugins={[markerPlugin]} />
       </div>
     </article>
   );
