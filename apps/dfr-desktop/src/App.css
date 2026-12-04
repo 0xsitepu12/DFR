@@ -1343,6 +1343,23 @@ input[type="range"] {
   letter-spacing: -0.02em;
 }
 
+.waveform-feeder-title {
+  min-height: 21px;
+}
+
+.waveform-feeder-select {
+  min-width: 180px;
+  min-height: 27px;
+  margin: 0;
+  padding: 3px 28px 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: #142032;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .waveform-toolbar p {
   display: flex;
   align-items: center;
@@ -1676,7 +1693,7 @@ input[type="range"] {
   min-width: 0;
   min-height: 0;
   flex: 1;
-  grid-template-columns: 54px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
   padding: 4px 8px 4px 10px;
   border-bottom: 1px solid #c8d4e0;
@@ -1715,6 +1732,7 @@ input[type="range"] {
   height: 100%;
   min-width: 0;
 }
+
 
 .waveform-hint {
   min-height: 16px;
