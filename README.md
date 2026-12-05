@@ -1,6 +1,6 @@
 # DFR Analisis
 
-Aplikasi desktop ringan (Rust + [egui](https://github.com/emilk/egui)) untuk membaca rekaman
+Aplikasi desktop (Tauri + React, dengan inti parsing/analisis di Rust) untuk membaca rekaman
 **Digital Fault Recorder (DFR)** gangguan transmisi, menampilkan waveform, dan memberi
 estimasi awal jenis & lokasi gangguan.
 
@@ -25,16 +25,10 @@ DFR/
     │   └── tests/
     │       ├── fixtures/sample.zip # contoh rekaman DFR asli (gitignored, lokal saja — lihat catatan di bawah)
     │       └── parse_carrick.rs
-    └── dfr-app/            # binary GUI (eframe/egui)
-        └── src/
-            ├── main.rs
-            ├── app.rs           # state aplikasi + layout panel
-            ├── feeder.rs        # pengelompokan channel analog per feeder
-            └── line_params.rs   # parameter saluran yang diisi pengguna
 ```
 
-Pemisahan `dfr-core` / `dfr-app` sengaja dibuat: semua logika parsing dan analisis bisa
-diuji dan dipakai ulang (misal untuk CLI atau batch processing) tanpa menyeret dependensi GUI.
+`dfr-core` sengaja dipisah dari GUI: semua logika parsing dan analisis bisa diuji dan
+dipakai ulang (misal untuk CLI atau batch processing) tanpa menyeret dependensi GUI apa pun.
 
 ## Menjalankan aplikasi desktop (Tauri + React)
 
@@ -44,13 +38,8 @@ npm install
 npm run tauri dev
 ```
 
-Build pertama kali mengunduh dependency Rust dan frontend. Aplikasi utama sekarang
-menggunakan Tauri + React + TypeScript; `dfr-core` tetap menangani parsing dan analisis
-di Rust. UI egui lama masih tersedia sebagai fallback:
-
-```powershell
-cargo run -p dfr-app
-```
+Build pertama kali mengunduh dependency Rust dan frontend. Aplikasi menggunakan
+Tauri + React + TypeScript; `dfr-core` menangani parsing dan analisis di Rust.
 
 Tauri di Windows membutuhkan Microsoft C++ Build Tools, WebView2 Runtime, Rust MSVC, dan
 Node.js/npm. Paket Tauri berada di `apps/dfr-desktop/` dan sengaja dikecualikan dari root
@@ -70,14 +59,17 @@ ini akan gagal dengan "fixture should exist" dan bisa diabaikan.
 
 ## Prasyarat toolchain (Windows)
 
-Proyek ini menghindari Visual Studio Build Tools yang berat dengan memakai Rust toolchain
-GNU (`x86_64-pc-windows-gnu`) + [MinGW-w64 WinLibs](https://winlibs.com/) sebagai linker,
-alih-alih toolchain MSVC.
+Tauri di Windows **wajib** pakai toolchain MSVC — linker GNU (MinGW-w64) gagal dengan
+error `export ordinal too large` saat me-link binding WebView2/wry, jadi Visual Studio
+C++ Build Tools tidak bisa dihindari untuk menjalankan `apps/dfr-desktop`.
 
-- Rust: diinstal via [rustup](https://rustup.rs), default host `x86_64-pc-windows-gnu`
-- MinGW-w64: `winget install BrechtSanders.WinLibs.POSIX.UCRT` (menyediakan `gcc`, `ld`, `dlltool`)
+- Rust: diinstal via [rustup](https://rustup.rs), target `x86_64-pc-windows-msvc`
+- Visual Studio C++ Build Tools (workload "Desktop development with C++")
+- Node.js/npm untuk sisi frontend (`apps/dfr-desktop`)
 
-Keduanya hanya perlu diinstal sekali di komputer development.
+Mengerjakan `dfr-core` saja (library parsing + analisis, tanpa GUI) tidak perlu MSVC —
+toolchain GNU + [MinGW-w64 WinLibs](https://winlibs.com/) cukup untuk `cargo check`/`cargo test`
+di crate itu.
 
 ## Format file yang didukung
 

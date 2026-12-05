@@ -1,6 +1,7 @@
 /target
 /.claude
 /extracted
+/graphify-out
 
 # Real DFR station recordings (confidential substation data) — kept local only.
 *.cdf

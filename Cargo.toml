@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dfr-core", "crates/dfr-app"]
+members = ["crates/dfr-core"]
 exclude = ["apps/dfr-desktop/src-tauri"]
 
 [profile.release]
