@@ -97,6 +97,37 @@ pub fn locate(
     finish(phasor_of(v_loop), phasor_of(i_loop), line)
 }
 
+fn finish(
+    v: Option<Phasor>,
+    i: Option<Phasor>,
+    line: &LineParameters,
+) -> Result<LocateResult, LocateError> {
+    let (v, i) = v.zip(i).ok_or(LocateError::InsufficientSamples)?;
+    if [v.re, v.im, i.re, i.im, line.length_km, line.x1_ohm_per_km]
+        .iter()
+        .any(|value| !value.is_finite())
+        || i.re.hypot(i.im) <= f64::EPSILON
+        || line.length_km <= 0.0
+        || line.x1_ohm_per_km <= 0.0
+    {
+        return Err(LocateError::InsufficientSamples);
+    }
+
+    let z_apparent = divide(v, i);
+    let distance_km = z_apparent.im / line.x1_ohm_per_km;
+    let percent_of_line = distance_km / line.length_km * 100.0;
+    if !distance_km.is_finite() || !percent_of_line.is_finite() {
+        return Err(LocateError::InsufficientSamples);
+    }
+    let outside_line = distance_km < 0.0 || distance_km > line.length_km;
+
+    Ok(LocateResult {
+        distance_km,
+        percent_of_line,
+        outside_line,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,35 +219,4 @@ mod tests {
 
         assert!(matches!(result, Err(LocateError::InsufficientSamples)));
     }
-}
-
-fn finish(
-    v: Option<Phasor>,
-    i: Option<Phasor>,
-    line: &LineParameters,
-) -> Result<LocateResult, LocateError> {
-    let (v, i) = v.zip(i).ok_or(LocateError::InsufficientSamples)?;
-    if [v.re, v.im, i.re, i.im, line.length_km, line.x1_ohm_per_km]
-        .iter()
-        .any(|value| !value.is_finite())
-        || i.re.hypot(i.im) <= f64::EPSILON
-        || line.length_km <= 0.0
-        || line.x1_ohm_per_km <= 0.0
-    {
-        return Err(LocateError::InsufficientSamples);
-    }
-
-    let z_apparent = divide(v, i);
-    let distance_km = z_apparent.im / line.x1_ohm_per_km;
-    let percent_of_line = distance_km / line.length_km * 100.0;
-    if !distance_km.is_finite() || !percent_of_line.is_finite() {
-        return Err(LocateError::InsufficientSamples);
-    }
-    let outside_line = distance_km < 0.0 || distance_km > line.length_km;
-
-    Ok(LocateResult {
-        distance_km,
-        percent_of_line,
-        outside_line,
-    })
 }
