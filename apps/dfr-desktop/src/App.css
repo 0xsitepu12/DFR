@@ -1493,142 +1493,123 @@ input[type="range"] {
   gap: 8px;
 }
 
-.measurement-panel {
+.lightning-panel {
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
   overflow: hidden;
   padding: 8px;
 }
 
-.measurement-heading h2 {
+.lightning-panel-heading h2 {
   margin: 3px 0;
   color: var(--text);
   font-size: 14px;
 }
 
-.measurement-heading p {
+.lightning-panel-heading p {
   margin: 0;
   color: var(--muted);
   font-size: 9px;
   line-height: 1.4;
 }
 
-.measurement-groups {
+.lightning-activity-control {
   display: flex;
-  min-height: 0;
-  flex: 1;
   flex-direction: column;
   gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.lightning-indicators {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
   overflow: auto;
   scrollbar-color: rgba(113, 135, 160, 0.65) transparent;
   scrollbar-width: thin;
 }
 
-.measurement-groups::-webkit-scrollbar,
-.harmonic-panel::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
-}
-
-.measurement-groups::-webkit-scrollbar-track,
-.harmonic-panel::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.measurement-groups::-webkit-scrollbar-thumb,
-.harmonic-panel::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(113, 135, 160, 0.65);
-}
-
-.measurement-groups::-webkit-scrollbar-thumb:hover,
-.harmonic-panel::-webkit-scrollbar-thumb:hover {
-  background: rgba(145, 161, 181, 0.85);
-}
-
-.measurement-group {
-  min-width: 0;
-  padding-bottom: 4px;
-  border-bottom: 1px solid rgba(145, 161, 181, 0.28);
-}
-
-.measurement-group:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.measurement-group h3 {
-  margin: 0 0 3px;
-  padding-bottom: 3px;
-  border-bottom: 1px solid rgba(145, 161, 181, 0.2);
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.measurement-reading {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) max-content;
-  align-items: stretch;
-  gap: 3px 8px;
-  padding: 3px 0;
-  border-bottom: 1px solid rgba(145, 161, 181, 0.2);
-}
-
-.measurement-reading:last-child {
-  border-bottom: 0;
-}
-
-.measurement-reading-content {
-  min-width: 0;
-}
-
-.measurement-status-list {
+.lightning-indicator {
   display: flex;
-  align-self: stretch;
-  grid-column: 2;
-  grid-row: 1;
+  min-width: 0;
   flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
   gap: 3px;
-  padding-left: 8px;
-  border-left: 1px solid rgba(145, 161, 181, 0.28);
+  padding: 5px 0;
+  border-top: 1px solid rgba(145, 161, 181, 0.2);
 }
 
-.measurement-reading-heading,
-.measurement-ripple {
+.lightning-indicator-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   color: var(--muted);
   font-size: 10px;
 }
 
-.measurement-reading-heading > strong {
+.lightning-indicator-heading > strong {
+  color: var(--text);
   font-size: 11px;
 }
 
-.measurement-reading-heading > span {
-  overflow: hidden;
+.lightning-indicator-value {
   color: var(--text);
   font-family: "DM Mono", Consolas, monospace;
-  font-size: 10px;
-  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.measurement-ripple {
-  margin-top: 1px;
-  color: var(--text);
+.lightning-indicator p,
+.lightning-panel-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.lightning-ripple-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.lightning-ripple-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 5px;
+  border: 1px solid rgba(145, 161, 181, 0.18);
+  border-radius: 5px;
+  background: rgba(14, 25, 40, 0.5);
   font-family: "DM Mono", Consolas, monospace;
-  font-size: 10px;
+  font-size: 9px;
+}
+
+.lightning-ripple-row > strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.lightning-ripple-row .measurement-status {
+  width: 13px;
+  height: 13px;
+  font-size: 11px;
+}
+
+.lightning-ripple-row .measurement-status.unknown {
+  font-size: 9px;
+}
+
+.lightning-panel-message {
+  color: var(--amber);
 }
 
 .measurement-status {
@@ -1659,10 +1640,28 @@ input[type="range"] {
   color: #8dcfff;
 }
 
-.measurement-message {
-  margin: auto 0;
-  color: var(--muted);
-  font-size: 10px;
+.harmonic-panel {
+  overflow: auto;
+  scrollbar-color: rgba(113, 135, 160, 0.65) transparent;
+  scrollbar-width: thin;
+}
+
+.harmonic-panel::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.harmonic-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.harmonic-panel::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(113, 135, 160, 0.65);
+}
+
+.harmonic-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(145, 161, 181, 0.85);
 }
 
 .waveform-main {

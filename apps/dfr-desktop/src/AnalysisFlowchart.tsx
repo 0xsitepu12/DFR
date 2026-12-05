@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { ChecklistMeasurementRow, LightningActivity } from "./checklist";
 import type { AnalysisSummary, ChecklistMetrics } from "./types";
 import "./AnalysisFlowchart.css";
@@ -6,6 +7,7 @@ type FlowState = "met" | "not-met" | "unknown";
 type FlowElementState = FlowState | "static";
 type BranchChoice = "yes" | "no";
 type NodeShape = "terminal" | "process" | "decision";
+type NodeSide = "left" | "right" | "top" | "bottom";
 
 interface AnalysisFlowchartProps {
   analysis: AnalysisSummary | null;
@@ -99,6 +101,8 @@ function FlowNode({
   lines,
   state,
   outcome = false,
+  inputSide,
+  outputSides = [],
 }: {
   x: number;
   y: number;
@@ -108,16 +112,21 @@ function FlowNode({
   lines: string[];
   state: FlowElementState;
   outcome?: boolean;
+  inputSide?: NodeSide;
+  outputSides?: NodeSide[];
 }) {
   const left = x - width / 2;
   const top = y - height / 2;
   const label = statusLabel(state, outcome);
   const totalHeight = lines.length * 15 + (label ? 13 : 0);
   const firstLineY = y - totalHeight / 2 + 11;
-  const points =
-    shape === "decision"
-      ? `${x},${top} ${x + width / 2},${y} ${x},${y + height / 2} ${left},${y}`
-      : `${left + width * 0.12},${top} ${x + width / 2},${top} ${x + width / 2 - width * 0.12},${y + height / 2} ${left},${y + height / 2}`;
+  const textX = left + 14;
+  const portPositions: Record<NodeSide, { cx: number; cy: number }> = {
+    left: { cx: left, cy: y },
+    right: { cx: left + width, cy: y },
+    top: { cx: x, cy: top },
+    bottom: { cx: x, cy: top + height },
+  };
 
   return (
     <g
@@ -127,28 +136,44 @@ function FlowNode({
       aria-label={`${lines.join(" ")}: ${label || "Alur analisis DFR"}`}
     >
       <title>{`${lines.join(" ")}${label ? ` — ${label}` : ""}`}</title>
-      {shape === "terminal" ? (
-        <rect
-          className="analysis-flow-node-shape"
-          x={left}
-          y={top}
-          width={width}
-          height={height}
-          rx={height / 2}
-        />
-      ) : (
-        <polygon className="analysis-flow-node-shape" points={points} />
+      <rect
+        className="analysis-flow-node-shape"
+        x={left}
+        y={top}
+        width={width}
+        height={height}
+        rx={8}
+      />
+      <rect
+        className="analysis-flow-node-accent"
+        x={left}
+        y={top + 8}
+        width={3}
+        height={height - 16}
+        rx={1.5}
+      />
+      {inputSide && (
+        <circle className="analysis-flow-node-port" data-direction="input" {...portPositions[inputSide]} r={4.5} />
       )}
-      <text className="analysis-flow-node-text" textAnchor="middle">
+      {outputSides.map((side) => (
+        <circle
+          key={side}
+          className="analysis-flow-node-port"
+          data-direction="output"
+          {...portPositions[side]}
+          r={4.5}
+        />
+      ))}
+      <text className="analysis-flow-node-text" textAnchor="start">
         {lines.map((line, index) => (
-          <tspan key={`${line}-${index}`} x={x} y={firstLineY + index * 15}>
+          <tspan key={`${line}-${index}`} x={textX} y={firstLineY + index * 15}>
             {line}
           </tspan>
         ))}
         {label && (
           <tspan
             className="analysis-flow-node-status"
-            x={x}
+            x={textX}
             y={firstLineY + lines.length * 15 + 5}
           >
             {label}
@@ -194,6 +219,36 @@ export function AnalysisFlowchart({
   sample,
   sampleRateHz,
 }: AnalysisFlowchartProps) {
+  const flowchartRef = useRef<HTMLElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState("");
+
+  useEffect(() => {
+    function updateFullscreenState() {
+      const active = document.fullscreenElement === flowchartRef.current;
+      setIsFullscreen(active);
+      if (active) setFullscreenError("");
+    }
+
+    document.addEventListener("fullscreenchange", updateFullscreenState);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreenState);
+  }, []);
+
+  async function toggleFullscreen() {
+    const element = flowchartRef.current;
+    if (!element) return;
+
+    try {
+      if (document.fullscreenElement === element) {
+        await document.exitFullscreen();
+      } else {
+        await element.requestFullscreen();
+      }
+    } catch (reason) {
+      setFullscreenError(String(reason));
+    }
+  }
+
   const change = rowState(measurementRows, "change-summary");
   const neutral = rowState(measurementRows, "neutral-current");
   const lightning = allMet([
@@ -261,7 +316,7 @@ export function AnalysisFlowchart({
   const causeText = analysis?.cause ?? "Menunggu hasil analisis";
 
   return (
-    <section className="page-content analysis-flowchart-page">
+    <section ref={flowchartRef} className="page-content analysis-flowchart-page">
       <header className="panel analysis-flowchart-header">
         <div>
           <div className="eyebrow">ALUR ANALISIS DFR</div>
@@ -273,6 +328,14 @@ export function AnalysisFlowchart({
           </p>
         </div>
         <div className="analysis-flowchart-tools">
+          <button
+            type="button"
+            className="button-subtle flowchart-fullscreen-button"
+            aria-pressed={isFullscreen}
+            onClick={toggleFullscreen}
+          >
+            {isFullscreen ? "Keluar layar penuh" : "Layar penuh"}
+          </button>
           <div className="flowchart-lightning-control">
             <span className="flowchart-control-label">Aktivitas petir?</span>
             <div className="flowchart-lightning-options" role="group" aria-label="Aktivitas petir">
@@ -300,20 +363,25 @@ export function AnalysisFlowchart({
           </div>
         </div>
       </header>
+      {fullscreenError && (
+        <p className="flowchart-fullscreen-error" role="alert">
+          Tidak dapat membuka layar penuh: {fullscreenError}
+        </p>
+      )}
 
       <div className="panel analysis-flowchart-panel">
         <div
           className="analysis-flowchart-scroll"
           tabIndex={0}
-          aria-label="Flowchart analisis DFR, geser horizontal untuk melihat seluruh diagram"
+          aria-label="Flowchart analisis DFR"
         >
           <svg
             className="analysis-flowchart-svg"
-            viewBox="0 0 1680 650"
+            viewBox="0 0 1420 680"
             role="group"
-            aria-labelledby="analysis-flowchart-title analysis-flowchart-description"
+            aria-label="Flowchart analisis gangguan DFR"
+            aria-describedby="analysis-flowchart-description"
           >
-            <title id="analysis-flowchart-title">Flowchart analisis gangguan DFR</title>
             <desc id="analysis-flowchart-description">
               Diagram bercabang untuk mengenali NSF, petir, pohon, konduktor putus, hewan,
               USF, sagging konduktor, dan flying object. Warna mengikuti hasil pengukuran.
@@ -325,58 +393,113 @@ export function AnalysisFlowchart({
                   id={`analysis-flow-arrow-${state}`}
                   markerWidth="8"
                   markerHeight="8"
-                  refX="7"
+                  refX="8"
                   refY="4"
                   orient="auto"
-                  markerUnits="strokeWidth"
+                  markerUnits="userSpaceOnUse"
                 >
                   <path d="M0,0 L8,4 L0,8 Z" />
                 </marker>
               ))}
             </defs>
 
-            <FlowBranch d="M112 230 H156" state="static" />
-            <FlowBranch d="M284 230 H340" state="static" />
-            <FlowBranch d="M500 230 H532" state={changesYes} label="Y" labelX={516} labelY={218} />
-            <FlowBranch d="M420 167 V109" state={branchState(change, "no")} label="T" labelX={434} labelY={153} />
-            <FlowBranch
-              d="M635 296 V370 H560 V396"
-              state={lightningYes}
-              label="Y"
-              labelX={572}
-              labelY={386}
-            />
-            <FlowBranch d="M738 230 H777" state={lightningNo} label="T" labelX={756} labelY={218} />
-            <FlowBranch d="M850 289 V320 H780 V344" state={neutralYes} label="Y" labelX={866} labelY={321} />
-            <FlowBranch d="M923 230 H950" state={neutralNo} label="T" labelX={936} labelY={218} />
-            <FlowBranch d="M1090 230 H1135" state="static" />
-            <FlowBranch d="M1325 230 H1370 V115 H1402" state={loadingNo} label="T" labelX={1348} labelY={218} />
-            <FlowBranch d="M1230 296 V335" state={loadingYes} label="Y" labelX={1247} labelY={322} />
-            <FlowBranch d="M780 496 V586" state={groundYes} label="Y" labelX={796} labelY={557} />
-            <FlowBranch d="M925 420 H950" state={groundNo} label="T" labelX={938} labelY={408} />
-            <FlowBranch d="M1090 496 V586" state={unbalanceYes} label="Y" labelX={1106} labelY={557} />
-            <FlowBranch d="M1230 420 H1250" state={unbalanceNo} label="T" labelX={1240} labelY={408} />
-            <FlowBranch d="M1400 496 V585" state={harmonicsYes} label="Y" labelX={1416} labelY={557} />
-            <FlowBranch d="M1550 420 H1560" state={harmonicsNo} label="T" labelX={1555} labelY={408} />
+            <FlowBranch d="M10 230 H55" state="static" />
+            <g transform="translate(-280 0)">
+              <FlowBranch d="M505 230 H532" state={changesYes} label="Y" labelX={516} labelY={218} />
+              <FlowBranch d="M420 187 V108" state={branchState(change, "no")} label="T" labelX={434} labelY={153} />
+              <FlowBranch
+                d="M635 278 V396"
+                state={lightningYes}
+                label="Y"
+                labelX={620}
+                labelY={345}
+              />
+              <FlowBranch d="M738 230 H777" state={lightningNo} label="T" labelX={756} labelY={218} />
+              <FlowBranch d="M850 271 V394" state={neutralYes} label="Y" labelX={866} labelY={330} />
+              <FlowBranch d="M923 230 H940" state={neutralNo} label="T" labelX={932} labelY={218} />
+              <FlowBranch d="M1100 230 H1135" state="static" />
+              <FlowBranch d="M1230 182 V115 H1402" state={loadingNo} label="T" labelX={1247} labelY={145} />
+              <FlowBranch d="M1230 278 V315 H1392" state={loadingYes} label="Y" labelX={1247} labelY={308} />
+              <FlowBranch d="M850 506 V616" state={groundYes} label="Y" labelX={866} labelY={557} />
+              <FlowBranch d="M940 450 H1000" state={groundNo} label="T" labelX={970} labelY={438} />
+              <FlowBranch d="M1090 498 V616" state={unbalanceYes} label="Y" labelX={1106} labelY={557} />
+              <FlowBranch d="M1180 450 H1310" state={unbalanceNo} label="T" labelX={1245} labelY={438} />
+              <FlowBranch d="M1400 498 V616" state={harmonicsYes} label="Y" labelX={1416} labelY={557} />
+              <FlowBranch d="M1490 450 H1560" state={harmonicsNo} label="T" labelX={1525} labelY={438} />
 
-            <FlowNode x={60} y={230} width={105} height={46} shape="terminal" lines={["GANGGUAN"]} state="static" />
-            <FlowNode x={220} y={230} width={145} height={66} shape="process" lines={["Download DFR", "dan LDS"]} state="static" />
-            <FlowNode x={420} y={230} width={160} height={126} shape="decision" lines={["Ada perubahan", "arus dan tegangan?"]} state={change} />
-            <FlowNode x={420} y={85} width={125} height={46} shape="terminal" lines={["NSF"]} state={outcomes.nsf} outcome />
-            <FlowNode x={635} y={230} width={205} height={132} shape="decision" lines={["Aktivitas petir,", "muncul IN dan", "ripple 3 fasa?"]} state={lightning} />
-            <FlowNode x={560} y={420} width={110} height={48} shape="terminal" lines={["PETIR"]} state={outcomes.lightning} outcome />
-            <FlowNode x={850} y={230} width={145} height={118} shape="decision" lines={["Terdapat IN?"]} state={neutral} />
-            <FlowNode x={1020} y={230} width={160} height={68} shape="process" lines={["Lihat arus", "pra-gangguan"]} state="static" />
-            <FlowNode x={1230} y={230} width={190} height={132} shape="decision" lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loading} />
-            <FlowNode x={1480} y={115} width={155} height={48} shape="terminal" lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome />
-            <FlowNode x={1230} y={360} width={175} height={48} shape="terminal" lines={["SAGGING", "KONDUKTOR"]} state={outcomes.saggingConductor} outcome />
-            <FlowNode x={780} y={420} width={290} height={152} shape="decision" lines={["IN 0,6–0,9 pu ≥120 ms", "dan tegangan fasa", "0,6–0,9 pu?"]} state={groundRise} />
-            <FlowNode x={780} y={610} width={135} height={48} shape="terminal" lines={["POHON"]} state={outcomes.tree} outcome />
-            <FlowNode x={1090} y={420} width={280} height={152} shape="decision" lines={["Unbalance arus dan", "tegangan fasa turun", "mendekati nol?"]} state={unbalanceAndVoltageDrop} />
-            <FlowNode x={1090} y={610} width={185} height={48} shape="terminal" lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome />
-            <FlowNode x={1400} y={420} width={300} height={152} shape="decision" lines={["Gangguan 1 fasa tanah;", "harmonik arus 2/4/6", "≥3%, THD ≥20%?"]} state={harmonics} />
-            <FlowNode x={1400} y={610} width={145} height={48} shape="terminal" lines={["HEWAN"]} state={outcomes.animal} outcome />
-            <FlowNode x={1615} y={420} width={110} height={48} shape="terminal" lines={["USF"]} state={outcomes.usf} outcome />
+              <FlowNode
+                x={420} y={230} width={170} height={86} shape="decision"
+                lines={["Ada perubahan", "arus dan tegangan?"]} state={change}
+                inputSide="left" outputSides={["top", "right"]}
+              />
+              <FlowNode
+                x={420} y={85} width={125} height={46} shape="terminal"
+                lines={["NSF"]} state={outcomes.nsf} outcome inputSide="bottom"
+              />
+              <FlowNode
+                x={635} y={230} width={205} height={96} shape="decision"
+                lines={["Aktivitas petir,", "muncul IN dan", "ripple 3 fasa?"]} state={lightning}
+                inputSide="left" outputSides={["bottom", "right"]}
+              />
+              <FlowNode
+                x={635} y={420} width={110} height={48} shape="terminal"
+                lines={["PETIR"]} state={outcomes.lightning} outcome inputSide="top"
+              />
+              <FlowNode
+                x={850} y={230} width={145} height={82} shape="decision"
+                lines={["Terdapat IN?"]} state={neutral}
+                inputSide="left" outputSides={["bottom", "right"]}
+              />
+              <FlowNode
+                x={1020} y={230} width={160} height={68} shape="process"
+                lines={["Lihat arus", "pra-gangguan"]} state="static"
+                inputSide="left" outputSides={["right"]}
+              />
+              <FlowNode
+                x={1230} y={230} width={190} height={96} shape="decision"
+                lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loading}
+                inputSide="left" outputSides={["top", "bottom"]}
+              />
+              <FlowNode
+                x={1480} y={115} width={155} height={48} shape="terminal"
+                lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome inputSide="left"
+              />
+              <FlowNode
+                x={1480} y={315} width={175} height={48} shape="terminal"
+                lines={["SAGGING", "KONDUKTOR"]} state={outcomes.saggingConductor} outcome inputSide="left"
+              />
+              <FlowNode
+                x={850} y={450} width={180} height={112} shape="decision"
+                lines={["IN 0,6–0,9 pu", "≥120 ms dan", "tegangan fasa", "0,6–0,9 pu?"]} state={groundRise}
+                inputSide="top" outputSides={["bottom", "right"]}
+              />
+              <FlowNode
+                x={850} y={640} width={135} height={48} shape="terminal"
+                lines={["POHON"]} state={outcomes.tree} outcome inputSide="top"
+              />
+              <FlowNode
+                x={1090} y={450} width={180} height={96} shape="decision"
+                lines={["Unbalance arus dan", "tegangan fasa turun", "mendekati nol?"]} state={unbalanceAndVoltageDrop}
+                inputSide="left" outputSides={["bottom", "right"]}
+              />
+              <FlowNode
+                x={1090} y={640} width={185} height={48} shape="terminal"
+                lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome inputSide="top"
+              />
+              <FlowNode
+                x={1400} y={450} width={180} height={96} shape="decision"
+                lines={["Gangguan 1 fasa tanah;", "harmonik arus 2/4/6", "≥3%, THD ≥20%?"]} state={harmonics}
+                inputSide="left" outputSides={["bottom", "right"]}
+              />
+              <FlowNode
+                x={1400} y={640} width={145} height={48} shape="terminal"
+                lines={["HEWAN"]} state={outcomes.animal} outcome inputSide="top"
+              />
+              <FlowNode
+                x={1615} y={450} width={110} height={48} shape="terminal"
+                lines={["USF"]} state={outcomes.usf} outcome inputSide="left"
+              />
+            </g>
           </svg>
         </div>
       </div>

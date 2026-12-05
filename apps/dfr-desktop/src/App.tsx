@@ -502,6 +502,11 @@ function App() {
               metrics={checklistMetrics}
               metricsError={checklistMetricsError}
               measurementRows={checklistRows}
+              lightningActivity={lightningActivity}
+              onLightningActivityChange={setLightningActivity}
+              nominalCurrentAmps={nominalCurrent}
+              groundThresholdAmps={nominalCurrent * groundRatio}
+              rippleThresholdPercent={rippleThresholdPercent}
               feeder={feeder}
               selectedFeederName={selectedFeederName}
               waveforms={waveforms}

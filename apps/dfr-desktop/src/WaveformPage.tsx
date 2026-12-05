@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ChartData, ChartOptions } from "chart.js";
 import { Bar } from "react-chartjs-2";
-import type { ChecklistMeasurementRow } from "./checklist";
+import type { ChecklistMeasurementRow, LightningActivity } from "./checklist";
 import { channelColor, formatStationTime } from "./formatters";
 import {
   CombinedWaveformChart,
@@ -26,6 +26,11 @@ export function WaveformPage({
   metrics,
   metricsError,
   measurementRows,
+  lightningActivity,
+  onLightningActivityChange,
+  nominalCurrentAmps,
+  groundThresholdAmps,
+  rippleThresholdPercent,
   feeder,
   selectedFeederName,
   waveforms,
@@ -44,6 +49,11 @@ export function WaveformPage({
   metrics: ChecklistMetrics | null;
   metricsError: string;
   measurementRows: ChecklistMeasurementRow[];
+  lightningActivity: LightningActivity;
+  onLightningActivityChange: (value: LightningActivity) => void;
+  nominalCurrentAmps: number;
+  groundThresholdAmps: number;
+  rippleThresholdPercent: number;
   feeder: FeederSummary | null;
   selectedFeederName: string;
   waveforms: WaveSeries[];
@@ -137,10 +147,15 @@ export function WaveformPage({
           </div>
         </div>
         <div className="waveform-side-panels">
-          <MeasurementDataPanel
+          <LightningIndicatorsPanel
             metrics={metrics}
             error={metricsError}
             rows={measurementRows}
+            lightningActivity={lightningActivity}
+            onLightningActivityChange={onLightningActivityChange}
+            nominalCurrentAmps={nominalCurrentAmps}
+            groundThresholdAmps={groundThresholdAmps}
+            rippleThresholdPercent={rippleThresholdPercent}
           />
           <HarmonicSpectrumPanel
             record={record}
@@ -200,116 +215,97 @@ function RecordingAnalysisSummary({
   );
 }
 
-function MeasurementDataPanel({
+function LightningIndicatorsPanel({
   metrics,
   error,
   rows,
+  lightningActivity,
+  onLightningActivityChange,
+  nominalCurrentAmps,
+  groundThresholdAmps,
+  rippleThresholdPercent,
 }: {
   metrics: ChecklistMetrics | null;
   error: string;
   rows: ChecklistMeasurementRow[];
+  lightningActivity: LightningActivity;
+  onLightningActivityChange: (value: LightningActivity) => void;
+  nominalCurrentAmps: number;
+  groundThresholdAmps: number;
+  rippleThresholdPercent: number;
 }) {
   const rowsByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
+  const maximumGroundMagnitude = metrics?.groundFundamentalMagnitudeByCycle.reduce<number | null>(
+    (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
+    null,
+  ) ?? null;
 
   return (
-    <section className="panel measurement-panel" aria-label="Data pengukuran">
-      <header className="measurement-heading">
-        <div className="eyebrow">DATA PENGUKURAN</div>
-        <h2>Arus &amp; tegangan</h2>
-        <p>Sebelum → saat rentang</p>
+    <section className="panel lightning-panel" aria-label="Indikator petir">
+      <header className="lightning-panel-heading">
+        <div className="eyebrow">INDIKATOR PETIR</div>
+        <h2>Aktivitas · IN · ripple</h2>
+        <p>Pengukuran pada rentang marker terpilih</p>
       </header>
-      {error ? (
-        <p className="measurement-message" role="status">{error}</p>
-      ) : !metrics ? (
-        <p className="measurement-message" role="status">Menghitung data pengukuran...</p>
-      ) : (
-        <div className="measurement-groups">
-          <MeasurementGroup
-            title="Tegangan RMS"
-            channels={metrics.voltage}
-            statusForChannel={(name) => rowsByKey.get(`Perubahan tegangan-${name}`)}
-            rippleStatusForChannel={(name) => rowsByKey.get(`ripple-${name}`)}
-            showRipple
-          />
-          <MeasurementGroup
-            title="Arus RMS"
-            channels={metrics.current}
-            statusForChannel={(name) => rowsByKey.get(`Perubahan arus-${name}`)}
-          />
-          <MeasurementGroup
-            title="Arus netral (IN)"
-            channels={[metrics.ground]}
-            statusForChannel={() => rowsByKey.get("neutral-current")}
-          />
-        </div>
-      )}
-    </section>
-  );
-}
-
-function MeasurementGroup({
-  title,
-  channels,
-  statusForChannel,
-  rippleStatusForChannel,
-  showRipple = false,
-}: {
-  title: string;
-  channels: Array<{
-    name: string;
-    unit: string;
-    baselineRms: number;
-    eventRms: number;
-    deltaRms: number;
-    changePercent: number | null;
-    ripplePercent?: number | null;
-  }>;
-  statusForChannel?: (channelName: string) => ChecklistMeasurementRow | undefined;
-  rippleStatusForChannel?: (channelName: string) => ChecklistMeasurementRow | undefined;
-  showRipple?: boolean;
-}) {
-  return (
-    <section className="measurement-group">
-      <h3>{title}</h3>
-      {channels.map((channel) => {
-        const changeStatus = statusForChannel?.(channel.name);
-        const rippleStatus = rippleStatusForChannel?.(channel.name);
-
-        return (
-          <div className="measurement-reading" key={channel.name}>
-            <div className="measurement-reading-content">
-              <div className="measurement-reading-heading">
-                <strong style={{ color: channelColor(channel.name) }}>{channel.name}</strong>
-                <span title="Sebelum → saat">
-                  {channel.baselineRms.toLocaleString("id-ID", { maximumFractionDigits: 1 })} → {channel.eventRms.toLocaleString("id-ID", { maximumFractionDigits: 1 })} {channel.unit}
-                </span>
-              </div>
-              <div className="measurement-ripple">
-                <span>
-                  Δ {channel.deltaRms > 0 ? "+" : ""}
-                  {channel.deltaRms.toLocaleString("id-ID", { maximumFractionDigits: 1 })} {channel.unit}
-                  {channel.changePercent === null
-                    ? ""
-                    : ` (${channel.changePercent > 0 ? "+" : ""}${channel.changePercent.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%)`}
-                </span>
-              </div>
-              {showRipple && (
-                <div className="measurement-ripple">
-                  <span>
-                    Ripple {channel.ripplePercent === null || channel.ripplePercent === undefined
-                      ? "—"
-                      : `${channel.ripplePercent.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`}
-                  </span>
-                </div>
-              )}
-            </div>
-            <div className="measurement-status-list">
-              <MeasurementStatus row={changeStatus} />
-              {showRipple && <MeasurementStatus row={rippleStatus} />}
-            </div>
+      <label className="lightning-activity-control">
+        <span>Aktivitas petir?</span>
+        <select
+          className="checklist-lightning-select"
+          value={lightningActivity}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === "unset" || value === "yes" || value === "no") {
+              onLightningActivityChange(value);
+            }
+          }}
+        >
+          <option value="unset">Belum diisi</option>
+          <option value="yes">Ya, ada</option>
+          <option value="no">Tidak ada</option>
+        </select>
+      </label>
+      {error && <p className="lightning-panel-message" role="status">{error}</p>}
+      <div className="lightning-indicators">
+        <section className="lightning-indicator">
+          <div className="lightning-indicator-heading">
+            <strong>Nilai IN</strong>
+            <MeasurementStatus row={rowsByKey.get("neutral-current")} />
           </div>
-        );
-      })}
+          <div className="lightning-indicator-value">
+            {maximumGroundMagnitude === null
+              ? "—"
+              : `${maximumGroundMagnitude.toLocaleString("id-ID", { maximumFractionDigits: 2 })} ${metrics?.ground.unit ?? ""}`}
+          </div>
+          <p>
+            Puncak fundamental · ambang {groundThresholdAmps.toLocaleString("id-ID", { maximumFractionDigits: 2 })} {metrics?.ground.unit ?? "A"}
+            {" "}({(groundThresholdAmps / nominalCurrentAmps * 100).toLocaleString("id-ID", { maximumFractionDigits: 0 })}% nominal)
+          </p>
+        </section>
+        <section className="lightning-indicator">
+          <div className="lightning-indicator-heading">
+            <strong>Ripple tegangan</strong>
+            <MeasurementStatus row={rowsByKey.get("ripple-three-phase")} />
+          </div>
+          <div className="lightning-ripple-list">
+            {metrics && metrics.voltage.length > 0 ? metrics.voltage.map((channel) => (
+              <div className="lightning-ripple-row" key={channel.name}>
+                <span style={{ color: channelColor(channel.name) }}>{channel.name}</span>
+                <strong>
+                  {channel.ripplePercent === null
+                    ? "—"
+                    : `${channel.ripplePercent.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`}
+                </strong>
+                <MeasurementStatus row={rowsByKey.get(`ripple-${channel.name}`)} />
+              </div>
+            )) : (
+              <p className="lightning-panel-message" role="status">
+                {error || "Menghitung nilai ripple..."}
+              </p>
+            )}
+          </div>
+          <p>Residu/fundamental · ambang {rippleThresholdPercent}% per fasa</p>
+        </section>
+      </div>
     </section>
   );
 }
