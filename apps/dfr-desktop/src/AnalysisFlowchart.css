@@ -252,6 +252,13 @@
   font-weight: 500;
 }
 
+.analysis-flow-node-parameters {
+  fill: var(--muted);
+  font-size: 8px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
 .analysis-flow-node[data-state="met"] .analysis-flow-node-status {
   fill: #8de0bc;
 }
@@ -283,22 +290,6 @@
 .analysis-flow-branch[data-state="unknown"] path {
   stroke: #64758a;
   stroke-dasharray: 5 4;
-}
-
-#analysis-flow-arrow-static path {
-  fill: #64758a;
-}
-
-#analysis-flow-arrow-met path {
-  fill: var(--green);
-}
-
-#analysis-flow-arrow-not-met path {
-  fill: var(--red);
-}
-
-#analysis-flow-arrow-unknown path {
-  fill: #64758a;
 }
 
 .analysis-flow-branch-label {
@@ -394,7 +385,8 @@
   padding: 8px 14px;
 }
 
-.flowchart-fullscreen-error {
+.flowchart-fullscreen-error,
+.flowchart-data-error {
   margin: 0;
   color: #ffaaaa;
   font-size: 11px;

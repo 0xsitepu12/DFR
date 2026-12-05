@@ -530,9 +530,13 @@ function App() {
               analysis={analysis}
               measurementRows={checklistRows}
               metrics={checklistMetrics}
+              feederName={selectedFeederName}
+              durationMarkers={durationMarkers}
               lightningActivity={lightningActivity}
               onLightningActivityChange={setLightningActivity}
               nominalCurrentAmps={nominalCurrent}
+              groundThresholdAmps={nominalCurrent * groundRatio}
+              rippleThresholdPercent={rippleThresholdPercent}
               sample={sample}
               sampleRateHz={record.sampleRateHz}
             />
