@@ -66,6 +66,7 @@ C++ Build Tools tidak bisa dihindari untuk menjalankan `apps/dfr-desktop`.
 - Rust: diinstal via [rustup](https://rustup.rs), target `x86_64-pc-windows-msvc`
 - Visual Studio C++ Build Tools (workload "Desktop development with C++")
 - Node.js/npm untuk sisi frontend (`apps/dfr-desktop`)
+- Editor yang disarankan: VS Code + ekstensi [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) dan [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
 
 Mengerjakan `dfr-core` saja (library parsing + analisis, tanpa GUI) tidak perlu MSVC —
 toolchain GNU + [MinGW-w64 WinLibs](https://winlibs.com/) cukup untuk `cargo check`/`cargo test`
