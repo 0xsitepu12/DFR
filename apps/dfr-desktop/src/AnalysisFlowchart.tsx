@@ -595,44 +595,44 @@ export function AnalysisFlowchart({
               Diagram bercabang untuk mengenali NSF, petir, pohon, konduktor putus, hewan,
               USF, sagging konduktor, dan flying object. Warna mengikuti hasil pengukuran.
             </desc>
-            <FlowBranch d="M10 230 H55" state="static" />
+            <FlowBranch d="M10 200 H55" state="static" />
             <g transform="translate(-280 0)">
-              <FlowBranch d="M505 230 H578" state={changesYes} />
-              <FlowBranch d="M420 187 V108" state={branchState(change, "no")} label="T" labelX={434} labelY={153} />
+              <FlowBranch d="M505 200 H578" state={changesYes} />
+              <FlowBranch d="M420 157 V108" state={branchState(change, "no")} label="T" labelX={434} labelY={135} />
               <FlowBranch
-                d="M650 468 V516"
+                d="M650 506 V616"
                 state={lightningYesState}
                 label="Y"
                 labelX={665}
-                labelY={493}
+                labelY={561}
               />
-              <FlowBranch d="M650 271 V372" state={neutralYesState} label="Y" labelX={665} labelY={315} />
+              <FlowBranch d="M650 241 V394" state={neutralYesState} label="Y" labelX={665} labelY={315} />
               <FlowBranch
-                d="M723 230 H875 V394"
+                d="M723 220 H870 V394"
                 state={stateAlongPath(groundReach, "met")}
                 label="Y"
                 labelX={750}
-                labelY={218}
+                labelY={208}
               />
               <FlowBranch
-                d="M723 200 H990"
+                d="M723 180 H990"
                 state={stateAlongPath(loadingReach, "met")}
                 label="T"
                 labelX={750}
-                labelY={188}
+                labelY={168}
               />
-              <FlowBranch d="M1150 200 H1170 V230 H1195" state={stateAlongPath(loadingReach, "met")} />
-              <FlowBranch d="M1290 182 V115 H1462" state={loadingNoState} label="T" labelX={1307} labelY={145} />
-              <FlowBranch d="M1290 278 V315 H1452" state={loadingYesState} label="Y" labelX={1307} labelY={308} />
-              <FlowBranch d="M875 506 V616" state={groundYesState} label="Y" labelX={891} labelY={557} />
-              <FlowBranch d="M965 450 H1000" state={groundNoState} label="T" labelX={982} labelY={438} />
-              <FlowBranch d="M1090 498 V616" state={unbalanceYesState} label="Y" labelX={1106} labelY={557} />
-              <FlowBranch d="M1180 450 H1310" state={unbalanceNoState} label="T" labelX={1245} labelY={438} />
-              <FlowBranch d="M1400 498 V616" state={harmonicsYesState} label="Y" labelX={1416} labelY={557} />
-              <FlowBranch d="M1490 450 H1560" state={harmonicsNoState} label="T" labelX={1525} labelY={438} />
+              <FlowBranch d="M1150 180 H1195" state={stateAlongPath(loadingReach, "met")} />
+              <FlowBranch d="M1290 132 V95 H1453" state={loadingNoState} label="T" labelX={1307} labelY={125} />
+              <FlowBranch d="M1290 228 V265 H1453" state={loadingYesState} label="Y" labelX={1415} labelY={255} />
+              <FlowBranch d="M870 506 V616" state={groundYesState} label="Y" labelX={886} labelY={557} />
+              <FlowBranch d="M960 450 H1000" state={groundNoState} label="T" labelX={980} labelY={438} />
+              <FlowBranch d="M1090 506 V616" state={unbalanceYesState} label="Y" labelX={1106} labelY={561} />
+              <FlowBranch d="M1180 450 H1220" state={unbalanceNoState} label="T" labelX={1200} labelY={438} />
+              <FlowBranch d="M1310 506 V616" state={harmonicsYesState} label="Y" labelX={1326} labelY={561} />
+              <FlowBranch d="M1400 450 H1560" state={harmonicsNoState} label="T" labelX={1480} labelY={438} />
 
               <FlowNode
-                x={420} y={230} width={170} height={86} shape="decision"
+                x={420} y={200} width={170} height={86} shape="decision"
                 lines={["Ada perubahan", "arus dan tegangan?"]} state={change}
                 inputSide="left" outputSides={["top", "right"]}
                 parameters={changeParameters}
@@ -642,53 +642,56 @@ export function AnalysisFlowchart({
                 lines={["NSF"]} state={outcomes.nsf} outcome inputSide="bottom"
               />
               <FlowNode
-                x={650} y={230} width={145} height={82} shape="decision"
+                x={650} y={200} width={145} height={82} shape="decision"
                 lines={["Terdapat IN?"]} state={neutralNodeState}
-                inputSide="left" outputSides={["bottom", "right"]}
-                extraOutputPorts={[{ side: "right", offset: -30 }]}
+                inputSide="left" outputSides={["bottom"]}
+                extraOutputPorts={[
+                  { side: "right", offset: -20 },
+                  { side: "right", offset: 20 },
+                ]}
                 parameters={neutralParameters}
               />
               <FlowNode
-                x={650} y={420} width={205} height={96} shape="decision"
+                x={650} y={450} width={180} height={112} shape="decision"
                 lines={["Aktivitas petir dan", "ripple 3 fasa?"]} state={lightningNodeState}
                 inputSide="top" outputSides={["bottom"]}
                 parameters={lightningParameters}
               />
               <FlowNode
-                x={650} y={540} width={110} height={48} shape="terminal"
+                x={650} y={640} width={110} height={48} shape="terminal"
                 lines={["PETIR"]} state={outcomes.lightning} outcome inputSide="top"
               />
               <FlowNode
-                x={1070} y={200} width={160} height={68} shape="process"
+                x={1070} y={180} width={160} height={68} shape="process"
                 lines={["Lihat arus", "pra-gangguan"]} state="static"
                 inputSide="left" outputSides={["right"]}
               />
               <FlowNode
-                x={1290} y={230} width={190} height={96} shape="decision"
+                x={1290} y={180} width={190} height={96} shape="decision"
                 lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loadingNodeState}
                 inputSide="left" outputSides={["top", "bottom"]}
                 parameters={loadingParameters}
               />
               <FlowNode
-                x={1540} y={115} width={155} height={48} shape="terminal"
+                x={1540} y={95} width={175} height={48} shape="terminal"
                 lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome inputSide="left"
               />
               <FlowNode
-                x={1540} y={315} width={175} height={48} shape="terminal"
+                x={1540} y={265} width={175} height={48} shape="terminal"
                 lines={["SAGGING", "KONDUKTOR"]} state={outcomes.saggingConductor} outcome inputSide="left"
               />
               <FlowNode
-                x={875} y={450} width={180} height={112} shape="decision"
+                x={870} y={450} width={180} height={112} shape="decision"
                 lines={["IN 0,6–0,9 pu", "≥120 ms dan", "tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState}
                 inputSide="top" outputSides={["bottom", "right"]}
                 parameters={groundParameters}
               />
               <FlowNode
-                x={875} y={640} width={135} height={48} shape="terminal"
+                x={870} y={640} width={135} height={48} shape="terminal"
                 lines={["POHON"]} state={outcomes.tree} outcome inputSide="top"
               />
               <FlowNode
-                x={1090} y={450} width={180} height={96} shape="decision"
+                x={1090} y={450} width={180} height={112} shape="decision"
                 lines={["Unbalance arus dan", "tegangan fasa turun", "mendekati nol?"]} state={unbalanceNodeState}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={unbalanceParameters}
@@ -698,13 +701,13 @@ export function AnalysisFlowchart({
                 lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome inputSide="top"
               />
               <FlowNode
-                x={1400} y={450} width={180} height={96} shape="decision"
+                x={1310} y={450} width={180} height={112} shape="decision"
                 lines={["Gangguan 1 fasa tanah;", "harmonik arus 2/4/6", "≥3%, THD ≥20%?"]} state={harmonicsNodeState}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={harmonicParameters}
               />
               <FlowNode
-                x={1400} y={640} width={145} height={48} shape="terminal"
+                x={1310} y={640} width={145} height={48} shape="terminal"
                 lines={["HEWAN"]} state={outcomes.animal} outcome inputSide="top"
               />
               <FlowNode

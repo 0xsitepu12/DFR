@@ -239,6 +239,14 @@ function LightningIndicatorsPanel({
     (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
     null,
   ) ?? null;
+  const maximumGroundRms = metrics?.groundFundamentalRmsByCycle.reduce<number | null>(
+    (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
+    null,
+  ) ?? null;
+  const maximumGroundPu =
+    maximumGroundRms === null || nominalCurrentAmps <= Number.EPSILON
+      ? null
+      : maximumGroundRms / nominalCurrentAmps;
 
   return (
     <section className="panel lightning-panel" aria-label="Indikator petir">
@@ -277,9 +285,38 @@ function LightningIndicatorsPanel({
               : `${maximumGroundMagnitude.toLocaleString("id-ID", { maximumFractionDigits: 2 })} ${metrics?.ground.unit ?? ""}`}
           </div>
           <p>
-            Puncak fundamental · ambang {groundThresholdAmps.toLocaleString("id-ID", { maximumFractionDigits: 2 })} {metrics?.ground.unit ?? "A"}
+            Puncak fundamental · maks {maximumGroundPu === null
+              ? "—"
+              : `${maximumGroundPu.toLocaleString("id-ID", { maximumFractionDigits: 2 })} pu RMS`}
+            {" "}· ambang {groundThresholdAmps.toLocaleString("id-ID", { maximumFractionDigits: 2 })} {metrics?.ground.unit ?? "A"}
             {" "}({(groundThresholdAmps / nominalCurrentAmps * 100).toLocaleString("id-ID", { maximumFractionDigits: 0 })}% nominal)
           </p>
+        </section>
+        <section className="lightning-indicator">
+          <div className="lightning-indicator-heading">
+            <strong>Tegangan fasa (pu / baseline)</strong>
+          </div>
+          <div className="lightning-voltage-pu-list">
+            {metrics && metrics.voltage.length > 0 ? metrics.voltage.map((channel) => {
+              const perUnit = channel.baselineRms > Number.EPSILON
+                ? channel.eventRms / channel.baselineRms
+                : null;
+              return (
+                <div className="lightning-voltage-pu-row" key={channel.name}>
+                  <span style={{ color: channelColor(channel.name) }}>{channel.name}</span>
+                  <strong>
+                    {perUnit === null
+                      ? "— pu"
+                      : `${perUnit.toLocaleString("id-ID", { maximumFractionDigits: 2 })} pu`}
+                  </strong>
+                </div>
+              );
+            }) : (
+              <p className="lightning-panel-message" role="status">
+                {error || "Menghitung nilai tegangan..."}
+              </p>
+            )}
+          </div>
         </section>
         <section className="lightning-indicator">
           <div className="lightning-indicator-heading">

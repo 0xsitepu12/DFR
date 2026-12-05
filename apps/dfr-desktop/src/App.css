@@ -1573,10 +1573,39 @@ input[type="range"] {
   line-height: 1.35;
 }
 
+.lightning-voltage-pu-list,
 .lightning-ripple-list {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
+}
+
+.lightning-voltage-pu-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 5px;
+  border: 1px solid rgba(145, 161, 181, 0.18);
+  border-radius: 5px;
+  background: rgba(14, 25, 40, 0.5);
+  font-family: "DM Mono", Consolas, monospace;
+  font-size: 9px;
+}
+
+.lightning-voltage-pu-row > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lightning-voltage-pu-row > strong {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .lightning-ripple-row {
