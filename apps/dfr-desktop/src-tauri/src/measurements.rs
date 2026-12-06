@@ -17,6 +17,9 @@ pub(super) struct ChecklistMetrics {
     pub(super) ground: ChannelRmsChange,
     pub(super) ground_fundamental_magnitude_by_cycle: Vec<Option<f64>>,
     pub(super) ground_fundamental_rms_by_cycle: Vec<Option<f64>>,
+    /// Per-cycle IN fundamental RMS over the whole recording, independent of the duration
+    /// markers, so the "IN 0.6–0.9 pu for ≥120 ms" check sees the full disturbance.
+    pub(super) ground_fundamental_rms_by_cycle_full_record: Vec<Option<f64>>,
 }
 
 #[derive(Serialize)]

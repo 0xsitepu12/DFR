@@ -274,6 +274,13 @@ fn measure_checklist_signals(
         .iter()
         .map(|cycle| cycle.map(|metrics| metrics.fundamental_rms))
         .collect();
+    let ground_fundamental_rms_by_cycle_full_record = spectral_metrics_by_cycle(
+        &ground_channel.samples[..recording.sample_count],
+        samples_per_cycle,
+    )?
+    .into_iter()
+    .map(|cycle| cycle.map(|metrics| metrics.fundamental_rms))
+    .collect();
     let ground = measure_channel_rms_change(
         ground_channel,
         &ground_channel.samples[baseline.clone()],
@@ -341,6 +348,7 @@ fn measure_checklist_signals(
         ground,
         ground_fundamental_magnitude_by_cycle,
         ground_fundamental_rms_by_cycle,
+        ground_fundamental_rms_by_cycle_full_record,
     })
 }
 

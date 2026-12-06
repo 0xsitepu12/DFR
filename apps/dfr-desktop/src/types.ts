@@ -58,6 +58,8 @@ export interface ChecklistMetrics {
   ground: ChannelRmsChange;
   groundFundamentalMagnitudeByCycle: (number | null)[];
   groundFundamentalRmsByCycle: (number | null)[];
+  /** IN fundamental RMS per cycle over the whole recording (not limited to the markers). */
+  groundFundamentalRmsByCycleFullRecord: (number | null)[];
 }
 
 export interface HarmonicSpectrum {

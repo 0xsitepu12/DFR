@@ -362,7 +362,8 @@ export function AnalysisFlowchart({
     (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
     null,
   ) ?? null;
-  const maximumGroundRms = metrics?.groundFundamentalRmsByCycle.reduce<number | null>(
+  // Same full-recording series the IN duration check uses, so the node's values agree.
+  const maximumGroundRms = metrics?.groundFundamentalRmsByCycleFullRecord.reduce<number | null>(
     (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
     null,
   ) ?? null;
@@ -426,7 +427,7 @@ export function AnalysisFlowchart({
     ]
     : ["Fasa: —", "Maks: —", "Ambang 80%"];
   const groundParameters = [
-    `IN max ${formatParameterNumber(maximumGroundPu, 2)} pu`,
+    `IN max ${formatParameterNumber(maximumGroundPu, 2)} pu (rekaman)`,
     `Durasi ${groundDurationMatch?.[1] ?? "—"}ms / ≥${groundDurationMatch?.[2] ?? "120"}ms`,
   ];
   const unbalanceParameters = [

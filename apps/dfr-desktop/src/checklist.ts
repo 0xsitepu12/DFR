@@ -43,6 +43,72 @@ function stateFor(value: boolean | null): Pick<ChecklistMeasurementRow, "state" 
     : { state: "no", stateLabel: "Tidak terpenuhi" };
 }
 
+export const GROUND_IN_RANGE_PU = [0.6, 0.9] as const;
+export const GROUND_IN_MIN_DURATION_MS = 120;
+
+export interface GroundInRangeDuration {
+  /** Longest run of consecutive cycles with IN inside GROUND_IN_RANGE_PU, in ms. */
+  durationMs: number;
+  /** Longest run of consecutive cycles with IN peak at or above the detection threshold, in ms. */
+  presenceDurationMs: number;
+  /** Highest per-cycle IN fundamental RMS over the recording, in pu of nominal current. */
+  maximumPu: number | null;
+  hasData: boolean;
+}
+
+function longestRunMs(
+  values: (number | null)[],
+  matches: (value: number) => boolean,
+  cycleDurationMs: number,
+) {
+  let currentRun = 0;
+  let longestRun = 0;
+  for (const value of values) {
+    if (value !== null && matches(value)) {
+      currentRun += 1;
+      longestRun = Math.max(longestRun, currentRun);
+    } else {
+      currentRun = 0;
+    }
+  }
+  return longestRun * cycleDurationMs;
+}
+
+/**
+ * Scans the whole recording (not just the duration markers) per cycle for:
+ * - the longest stretch where IN stays within 0.6–0.9 pu of the nominal current, and
+ * - the longest stretch where IN is present at all, i.e. its fundamental peak reaches the
+ *   same threshold "Terdapat IN?" uses.
+ */
+export function groundInRangeDuration(
+  metrics: ChecklistMetrics,
+  nominalCurrentAmps: number,
+  groundThresholdAmps: number,
+  sampleRateHz: number,
+  lineFrequencyHz: number,
+): GroundInRangeDuration {
+  const rmsByCycle = metrics.groundFundamentalRmsByCycleFullRecord;
+  const low = nominalCurrentAmps * GROUND_IN_RANGE_PU[0];
+  const high = nominalCurrentAmps * GROUND_IN_RANGE_PU[1];
+  const cycleDurationMs = (Math.round(sampleRateHz / lineFrequencyHz) / sampleRateHz) * 1000;
+  const present = rmsByCycle.filter((value): value is number => value !== null);
+  const maximumRms = present.length > 0 ? Math.max(...present) : null;
+
+  return {
+    durationMs: longestRunMs(rmsByCycle, (rms) => rms >= low && rms <= high, cycleDurationMs),
+    presenceDurationMs: longestRunMs(
+      rmsByCycle,
+      (rms) => rms * Math.SQRT2 >= groundThresholdAmps,
+      cycleDurationMs,
+    ),
+    maximumPu:
+      maximumRms === null || nominalCurrentAmps <= Number.EPSILON
+        ? null
+        : maximumRms / nominalCurrentAmps,
+    hasData: maximumRms !== null,
+  };
+}
+
 export function calculateChecklistRows({
   metrics,
   metricsError,
@@ -220,31 +286,25 @@ export function calculateChecklistRows({
       ...stateFor(maximumLoadPercent === null ? null : maximumLoadPercent >= 80),
     });
 
-    const groundRmsByCycle = metrics.groundFundamentalRmsByCycle;
-    const groundInPuLow = nominalCurrentAmps * 0.6;
-    const groundInPuHigh = nominalCurrentAmps * 0.9;
-    const cycleDurationMs =
-      (Math.round(sampleRateHz / lineFrequencyHz) / sampleRateHz) * 1000;
-    let currentGroundRun = 0;
-    let longestGroundRun = 0;
-    for (const magnitude of groundRmsByCycle) {
-      if (magnitude !== null && magnitude >= groundInPuLow && magnitude <= groundInPuHigh) {
-        currentGroundRun += 1;
-        longestGroundRun = Math.max(longestGroundRun, currentGroundRun);
-      } else {
-        currentGroundRun = 0;
-      }
-    }
-    const longestGroundDurationMs = longestGroundRun * cycleDurationMs;
-    const hasGroundCycleData = groundRmsByCycle.some((value) => value !== null);
+    // Scan the whole recording: the duration markers default to ±50 ms around the trigger,
+    // which is shorter than the 120 ms this criterion needs.
+    const groundDuration = groundInRangeDuration(
+      metrics,
+      nominalCurrentAmps,
+      groundThresholdAmps,
+      sampleRateHz,
+      lineFrequencyHz,
+    );
     rows.push({
       key: "ground-duration",
       analysis: "IN pada 0,6–0,9 pu",
       signal: "Durasi kontinu",
       before: "—",
-      during: "Rentang kejadian",
-      result: `${longestGroundDurationMs.toFixed(0)} ms · syarat ≥120 ms`,
-      ...stateFor(hasGroundCycleData ? longestGroundDurationMs >= 120 : null),
+      during: "Seluruh rekaman",
+      result: `${groundDuration.durationMs.toFixed(0)} ms · syarat ≥${GROUND_IN_MIN_DURATION_MS} ms`,
+      ...stateFor(
+        groundDuration.hasData ? groundDuration.durationMs >= GROUND_IN_MIN_DURATION_MS : null,
+      ),
     });
 
     const currentCycleCount =
