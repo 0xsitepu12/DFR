@@ -39,6 +39,12 @@ function allMet(states: FlowState[]): FlowState {
   return "met";
 }
 
+function anyMet(states: FlowState[]): FlowState {
+  if (states.includes("met")) return "met";
+  if (states.includes("unknown")) return "unknown";
+  return "not-met";
+}
+
 function branchState(condition: FlowState, choice: BranchChoice): FlowState {
   if (condition === "unknown") return "unknown";
   return (condition === "met") === (choice === "yes") ? "met" : "not-met";
@@ -118,9 +124,16 @@ function maximumThdPercent(spectrum: HarmonicSpectrum | null): number | null {
 
 function statusLabel(state: FlowElementState, outcome: boolean) {
   if (state === "static") return "";
-  if (state === "met") return outcome ? "✓ Jalur aktif" : "✓ Terpenuhi";
-  if (state === "not-met") return outcome ? "Jalur belum aktif" : "× Tidak terpenuhi";
+  // Outcomes only speak up when they are the result; inactive ones stay quiet and dimmed.
+  if (outcome) return state === "met" ? "✓ Jalur aktif" : "";
+  if (state === "met") return "✓ Terpenuhi";
+  if (state === "not-met") return "× Tidak terpenuhi";
   return "Data belum cukup";
+}
+
+/** "IR SIGLI" / "VR SIGLI" / "R SIGLI" → "R": the feeder name is already in the header. */
+function phaseLetter(channelName: string) {
+  return channelName.trim().split(/\s+/)[0].replace(/^[IV]/, "") || channelName;
 }
 
 function FlowNode({
@@ -133,9 +146,11 @@ function FlowNode({
   state,
   outcome = false,
   inputSide,
+  extraInputSides = [],
   outputSides = [],
   extraOutputPorts = [],
   parameters = [],
+  routeActive = false,
 }: {
   x: number;
   y: number;
@@ -146,9 +161,12 @@ function FlowNode({
   state: FlowElementState;
   outcome?: boolean;
   inputSide?: NodeSide;
+  extraInputSides?: NodeSide[];
   outputSides?: NodeSide[];
   extraOutputPorts?: { side: NodeSide; offset: number }[];
   parameters?: string[];
+  /** A process step on the route taken: outlined in the route colour. */
+  routeActive?: boolean;
 }) {
   const left = x - width / 2;
   const top = y - height / 2;
@@ -156,7 +174,9 @@ function FlowNode({
   const totalHeight = lines.length * 15 + (label ? 13 : 0);
   const firstLineY = y - totalHeight / 2 + 11;
   const textX = left + 14;
-  const parameterX = left + 5;
+  // A bottom connector runs down the centre line, so parameters end just left of it.
+  const hasBottomOutput = outputSides.includes("bottom");
+  const parameterX = hasBottomOutput ? x - 8 : left + 5;
   const portPositions: Record<NodeSide, { cx: number; cy: number }> = {
     left: { cx: left, cy: y },
     right: { cx: left + width, cy: y },
@@ -169,6 +189,7 @@ function FlowNode({
       className={`analysis-flow-node analysis-flow-node-${shape}`}
       data-state={state}
       data-outcome={outcome}
+      data-route-active={routeActive || undefined}
       aria-label={`${lines.join(" ")}: ${label || "Alur analisis DFR"}${parameters.length ? `; ${parameters.join("; ")}` : ""}`}
     >
       <title>{`${lines.join(" ")}${label ? ` — ${label}` : ""}`}</title>
@@ -188,9 +209,15 @@ function FlowNode({
         height={height - 16}
         rx={1.5}
       />
-      {inputSide && (
-        <circle className="analysis-flow-node-port" data-direction="input" {...portPositions[inputSide]} r={4.5} />
-      )}
+      {[...(inputSide ? [inputSide] : []), ...extraInputSides].map((side) => (
+        <circle
+          key={`input-${side}`}
+          className="analysis-flow-node-port"
+          data-direction="input"
+          {...portPositions[side]}
+          r={4.5}
+        />
+      ))}
       {outputSides.map((side) => (
         <circle
           key={side}
@@ -231,12 +258,15 @@ function FlowNode({
         )}
       </text>
       {parameters.length > 0 && (
-        <text className="analysis-flow-node-parameters" textAnchor="start">
+        <text
+          className="analysis-flow-node-parameters"
+          textAnchor={hasBottomOutput ? "end" : "start"}
+        >
           {parameters.map((parameter, index) => (
             <tspan
               key={`${parameter}-${index}`}
               x={parameterX}
-              y={top + height + 12 + index * 10}
+              y={top + height + 13 + index * 11}
             >
               {parameter}
             </tspan>
@@ -268,6 +298,46 @@ function FlowBranch({
           {label}
         </text>
       )}
+    </g>
+  );
+}
+
+/** Single column, as wide as the outcome column it sits under. */
+function FlowLegend({ x, y }: { x: number; y: number }) {
+  const width = 175;
+  const items: { kind: "node" | "branch"; state: FlowElementState; label: string }[] = [
+    { kind: "node", state: "met", label: "Terpenuhi" },
+    { kind: "node", state: "not-met", label: "Tidak terpenuhi" },
+    { kind: "node", state: "static", label: "Belum dinilai" },
+    { kind: "branch", state: "met", label: "Jalur dilalui" },
+    { kind: "branch", state: "not-met", label: "Tidak dilalui" },
+    { kind: "branch", state: "unknown", label: "Data belum cukup" },
+  ];
+  // A small gap separates the box swatches from the line swatches.
+  const rowY = (index: number) => y + 34 + index * 16 + (index >= 3 ? 4 : 0);
+  const height = rowY(items.length - 1) - y + 14;
+
+  return (
+    <g className="analysis-flow-legend" aria-label="Keterangan warna flowchart">
+      <rect className="analysis-flow-legend-box" x={x} y={y} width={width} height={height} rx={8} />
+      <text className="analysis-flow-legend-title" x={x + 12} y={y + 17}>KETERANGAN</text>
+      <text className="analysis-flow-legend-note" x={x + width - 12} y={y + 17} textAnchor="end">
+        Y = Ya · T = Tidak
+      </text>
+      {items.map(({ kind, state, label }, index) => (
+        <g key={`${kind}-${state}`}>
+          {kind === "node" ? (
+            <g className="analysis-flow-node analysis-flow-node-decision" data-state={state}>
+              <rect className="analysis-flow-node-shape" x={x + 14} y={rowY(index) - 5} width={16} height={10} rx={3} />
+            </g>
+          ) : (
+            <g className="analysis-flow-branch" data-state={state}>
+              <path d={`M${x + 12} ${rowY(index)} H${x + 32}`} />
+            </g>
+          )}
+          <text className="analysis-flow-legend-text" x={x + 40} y={rowY(index) + 3.5}>{label}</text>
+        </g>
+      ))}
     </g>
   );
 }
@@ -346,10 +416,11 @@ export function AnalysisFlowchart({
 
   const change = rowState(measurementRows, "change-summary");
   const neutral = rowState(measurementRows, "neutral-current");
-  const lightning = allMet([
-    rowState(measurementRows, "lightning"),
-    rowState(measurementRows, "ripple-three-phase"),
-  ]);
+  // Lightning and 3-phase ripple are two parallel checks below "Terdapat IN?"; either one
+  // leads to PETIR (lightning can occur without ripple). Lightning is a manual confirmation:
+  // "Belum diisi" counts as not confirmed.
+  const lightning: FlowState = lightningActivity === "yes" ? "met" : "not-met";
+  const ripple = rowState(measurementRows, "ripple-three-phase");
   const rowsByKey = useMemo(
     () => new Map(measurementRows.map((row) => [row.key, row])),
     [measurementRows],
@@ -372,12 +443,8 @@ export function AnalysisFlowchart({
       ? null
       : maximumGroundRms / nominalCurrentAmps;
   const ripplePhaseParameters = metrics?.voltage.map((channel) =>
-    `${channel.name.replace(/^V/, "").trim().split(/\s+/)[0]} ${formatParameterNumber(channel.ripplePercent, 0)}%`,
+    `${phaseLetter(channel.name)} ${formatParameterNumber(channel.ripplePercent, 0)}%`,
   ) ?? [];
-  const maximumLoadPercent =
-    metrics && metrics.current.length > 0 && nominalCurrentAmps > Number.EPSILON
-      ? Math.max(...metrics.current.map((channel) => channel.baselineRms / nominalCurrentAmps * 100))
-      : null;
   const changeMatch = rowsByKey.get("change-summary")?.result.match(
     /^(\d+) fasa melewati ambang (.+)$/,
   );
@@ -392,11 +459,11 @@ export function AnalysisFlowchart({
       channel.baselineRms > Number.EPSILON
         ? channel.eventRms / channel.baselineRms * 100
         : null;
-    return `${channel.name.replace(/^V/, "")} ${formatParameterNumber(ratio, 0)}%`;
+    return `${phaseLetter(channel.name)}${formatParameterNumber(ratio, 0)}`;
   }).join(" ") ?? "—";
   const loadingPhaseParameters = metrics && nominalCurrentAmps > Number.EPSILON
     ? metrics.current.map((channel) =>
-      `${channel.name.replace(/^I/, "")} ${formatParameterNumber(channel.baselineRms / nominalCurrentAmps * 100, 0)}%`,
+      `${phaseLetter(channel.name)} ${formatParameterNumber(channel.baselineRms / nominalCurrentAmps * 100, 0)}%`,
     )
     : [];
   const lightningActivityLabel =
@@ -404,41 +471,37 @@ export function AnalysisFlowchart({
   const changeParameters = changeMatch
     ? [`${changeMatch[1]} fasa · ambang ${changeMatch[2]}`]
     : ["Menunggu data"];
-  const rippleParameterLines = ripplePhaseParameters.length > 0
-    ? [
-      `Ripple ${ripplePhaseParameters[0]}`,
-      ripplePhaseParameters.slice(1).join(" "),
-      `Ambang ≥${rippleThresholdPercent}%`,
-    ]
-    : ["Ripple: —", `Ambang ≥${rippleThresholdPercent}%`];
-  const lightningParameters = [
-    `Petir: ${lightningActivityLabel}`,
-    ...rippleParameterLines,
+  const rippleParameters = [
+    ...(ripplePhaseParameters.length > 0 ? ripplePhaseParameters : ["Ripple: —"]),
+    `Ambang ≥${rippleThresholdPercent}%`,
   ];
+  const lightningParameters = [`Input: ${lightningActivityLabel}`];
   const neutralParameters = [
     `IN max ${formatParameterNumber(maximumGroundMagnitude)} A`,
     `Ambang ${formatParameterNumber(groundThresholdAmps)} A`,
   ];
   const loadingParameters = loadingPhaseParameters.length > 0
     ? [
-      `Fasa ${loadingPhaseParameters.slice(0, 2).join(" ")}`,
-      `${loadingPhaseParameters.slice(2).join(" ")} · maks ${formatParameterNumber(maximumLoadPercent)}%`,
+      // Kept short: the node's lower connector runs down its centre line.
+      loadingPhaseParameters.join(" "),
       "Ambang 80%",
     ]
-    : ["Fasa: —", "Maks: —", "Ambang 80%"];
+    : ["Beban: —", "Ambang 80%"];
   const groundParameters = [
-    `IN max ${formatParameterNumber(maximumGroundPu, 2)} pu (rekaman)`,
-    `Durasi ${groundDurationMatch?.[1] ?? "—"}ms / ≥${groundDurationMatch?.[2] ?? "120"}ms`,
+    `IN max ${formatParameterNumber(maximumGroundPu, 2)} pu`,
+    `Durasi ${groundDurationMatch?.[1] ?? "—"}/≥${groundDurationMatch?.[2] ?? "120"} ms`,
   ];
   const unbalanceParameters = [
     `Unbal ${unbalanceParts[0] ?? "—"}`,
-    `I≤10%: ${unbalancePhaseMatch?.[1] ?? "—"}`,
+    `I≤10%: ${unbalancePhaseMatch && !unbalancePhaseMatch[1].startsWith("tidak")
+      ? unbalancePhaseMatch[1].split(/,\s*/).map(phaseLetter).join(", ")
+      : "—"}`,
     `V% ${voltageRatioSummary}`,
   ];
   const harmonicParameters = harmonicSpectrum
     ? [
-      `H2/H4 maks ${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 2), 1)}/${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 4), 1)}%`,
-      `H6/THD maks ${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 6), 1)}/${formatParameterNumber(maximumThdPercent(harmonicSpectrum), 1)}%`,
+      `H2/H4 ${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 2), 1)}/${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 4), 1)}%`,
+      `H6/THD ${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 6), 1)}/${formatParameterNumber(maximumThdPercent(harmonicSpectrum), 1)}%`,
     ]
     : [harmonicSpectrumError ? "Spektrum gagal dimuat" : "Menghitung spektrum...", "H2/4/6 ≥3% · THD ≥20%"];
   const groundRise = allMet([
@@ -462,6 +525,8 @@ export function AnalysisFlowchart({
   const changesYes = branchState(change, "yes");
   const lightningYes = branchState(lightning, "yes");
   const lightningNo = branchState(lightning, "no");
+  const rippleYes = branchState(ripple, "yes");
+  const rippleNo = branchState(ripple, "no");
   const neutralYes = branchState(neutral, "yes");
   const neutralNo = branchState(neutral, "no");
   const groundYes = branchState(groundRise, "yes");
@@ -479,7 +544,9 @@ export function AnalysisFlowchart({
   const lightningReach = allMet([neutralReach, neutralYes]);
   const lightningNodeState = stateAlongPath(lightningReach, lightning);
   const lightningYesState = stateAlongPath(lightningReach, lightningYes);
-  const groundReach = allMet([lightningReach, lightningNo]);
+  const rippleNodeState = stateAlongPath(lightningReach, ripple);
+  const rippleYesState = stateAlongPath(lightningReach, rippleYes);
+  const groundReach = allMet([lightningReach, lightningNo, rippleNo]);
   const groundNodeState = stateAlongPath(groundReach, groundRise);
   const groundYesState = stateAlongPath(groundReach, groundYes);
   const groundNoState = stateAlongPath(groundReach, groundNo);
@@ -498,7 +565,10 @@ export function AnalysisFlowchart({
 
   const outcomes = {
     nsf: branchState(change, "no"),
-    lightning: allMet([lightningReach, lightningYes]),
+    lightning: anyMet([
+      allMet([lightningReach, lightningYes]),
+      allMet([lightningReach, rippleYes]),
+    ]),
     tree: allMet([groundReach, groundYes]),
     brokenConductor: allMet([groundReach, groundNo, unbalanceYes]),
     animal: allMet([
@@ -517,7 +587,26 @@ export function AnalysisFlowchart({
     flyingObject: allMet([loadingReach, loadingNo]),
   };
   const sampleTime = (sample / sampleRateHz).toFixed(4);
-  const causeText = analysis?.cause ?? "Menunggu hasil analisis";
+  // The flowchart's own result: the paths are exclusive, so at most one outcome is met.
+  // (The backend cause only recognises "Hewan", so it would contradict the chart.)
+  const outcomeLabels: Record<keyof typeof outcomes, string> = {
+    nsf: "NSF",
+    lightning: "Petir",
+    tree: "Pohon",
+    brokenConductor: "Konduktor putus",
+    animal: "Hewan",
+    usf: "USF",
+    saggingConductor: "Sagging konduktor",
+    flyingObject: "Flying object",
+  };
+  const activeOutcome = (Object.keys(outcomes) as (keyof typeof outcomes)[]).find(
+    (key) => outcomes[key] === "met",
+  );
+  const causeText = activeOutcome
+    ? outcomeLabels[activeOutcome]
+    : analysis
+      ? "Belum dapat ditentukan (data belum cukup)"
+      : "Menunggu hasil analisis";
 
   return (
     <section ref={flowchartRef} className="page-content analysis-flowchart-page">
@@ -538,16 +627,17 @@ export function AnalysisFlowchart({
         </div>
         <div className="analysis-flowchart-tools">
           <div className="flowchart-lightning-control">
-            <span className="flowchart-control-label">Aktivitas petir?</span>
+            <span className="flowchart-control-label">Petir?</span>
             <div className="flowchart-lightning-options" role="group" aria-label="Aktivitas petir">
               {([
                 ["yes", "Ya"],
                 ["no", "Tidak"],
-                ["unset", "Belum diisi"],
+                ["unset", "—"],
               ] as const).map(([value, label]) => (
                 <button
                   key={value}
                   type="button"
+                  title={value === "unset" ? "Belum diisi" : `Aktivitas petir: ${label}`}
                   className={lightningActivity === value ? "selected" : ""}
                   aria-pressed={lightningActivity === value}
                   onClick={() => onLightningActivityChange(value)}
@@ -556,11 +646,6 @@ export function AnalysisFlowchart({
                 </button>
               ))}
             </div>
-          </div>
-          <div className="analysis-flow-legend" aria-label="Keterangan status">
-            <span><i className="flow-legend-dot met" />Terpenuhi / jalur aktif</span>
-            <span><i className="flow-legend-dot not-met" />Tidak terpenuhi</span>
-            <span><i className="flow-legend-dot unknown" />Data belum cukup</span>
           </div>
           <button
             type="button"
@@ -591,7 +676,7 @@ export function AnalysisFlowchart({
         >
           <svg
             className="analysis-flowchart-svg"
-            viewBox="0 0 1420 680"
+            viewBox="0 48 1420 628"
             role="group"
             aria-label="Flowchart analisis gangguan DFR"
             aria-describedby="analysis-flowchart-description"
@@ -600,41 +685,40 @@ export function AnalysisFlowchart({
               Diagram bercabang untuk mengenali NSF, petir, pohon, konduktor putus, hewan,
               USF, sagging konduktor, dan flying object. Warna mengikuti hasil pengukuran.
             </desc>
-            <FlowBranch d="M10 200 H55" state="static" />
+            {/* Grid: decision columns at 870/1090/1310, outcome column at 1540 (pre-translate). */}
+            <FlowBranch d="M10 200 H55" state="met" />
             <g transform="translate(-280 0)">
-              <FlowBranch d="M505 200 H578" state={changesYes} />
-              <FlowBranch d="M420 157 V108" state={branchState(change, "no")} label="T" labelX={434} labelY={135} />
-              <FlowBranch
-                d="M650 506 V616"
-                state={lightningYesState}
-                label="Y"
-                labelX={665}
-                labelY={561}
-              />
-              <FlowBranch d="M650 241 V394" state={neutralYesState} label="Y" labelX={665} labelY={315} />
+              <FlowBranch d="M505 200 H577" state={changesYes} label="Y" labelX={524} labelY={192} />
+              <FlowBranch d="M420 157 V109" state={branchState(change, "no")} label="T" labelX={432} labelY={136} />
+              {/* "Terdapat IN?" Y splits into the two parallel lightning checks. */}
+              <FlowBranch d="M650 243 V285 H560 V313" state={neutralYesState} label="Y" labelX={662} labelY={268} />
+              <FlowBranch d="M650 285 H740 V313" state={neutralYesState} />
+              {/* Each check feeds PETIR on its own. */}
+              <FlowBranch d="M560 377 V640 H585" state={lightningYesState} label="Y" labelX={572} labelY={512} />
+              <FlowBranch d="M740 377 V640 H715" state={rippleYesState} label="Y" labelX={752} labelY={512} />
               <FlowBranch
                 d="M723 220 H870 V394"
                 state={stateAlongPath(groundReach, "met")}
                 label="Y"
-                labelX={750}
-                labelY={208}
+                labelX={745}
+                labelY={212}
               />
               <FlowBranch
-                d="M723 180 H990"
+                d="M723 180 H1010"
                 state={stateAlongPath(loadingReach, "met")}
                 label="T"
-                labelX={750}
-                labelY={168}
+                labelX={745}
+                labelY={172}
               />
-              <FlowBranch d="M1150 180 H1195" state={stateAlongPath(loadingReach, "met")} />
-              <FlowBranch d="M1290 132 V95 H1453" state={loadingNoState} label="T" labelX={1307} labelY={125} />
-              <FlowBranch d="M1290 228 V265 H1453" state={loadingYesState} label="Y" labelX={1415} labelY={255} />
-              <FlowBranch d="M870 506 V616" state={groundYesState} label="Y" labelX={886} labelY={557} />
-              <FlowBranch d="M960 450 H1000" state={groundNoState} label="T" labelX={980} labelY={438} />
-              <FlowBranch d="M1090 506 V616" state={unbalanceYesState} label="Y" labelX={1106} labelY={561} />
-              <FlowBranch d="M1180 450 H1220" state={unbalanceNoState} label="T" labelX={1200} labelY={438} />
-              <FlowBranch d="M1310 506 V616" state={harmonicsYesState} label="Y" labelX={1326} labelY={561} />
-              <FlowBranch d="M1400 450 H1560" state={harmonicsNoState} label="T" labelX={1480} labelY={438} />
+              <FlowBranch d="M1170 180 H1220" state={stateAlongPath(loadingReach, "met")} />
+              <FlowBranch d="M1310 137 V85 H1452" state={loadingNoState} label="T" labelX={1322} labelY={114} />
+              <FlowBranch d="M1310 223 V275 H1452" state={loadingYesState} label="Y" labelX={1322} labelY={252} />
+              <FlowBranch d="M870 506 V616" state={groundYesState} label="Y" labelX={882} labelY={565} />
+              <FlowBranch d="M960 450 H1000" state={groundNoState} label="T" labelX={980} labelY={442} />
+              <FlowBranch d="M1090 506 V616" state={unbalanceYesState} label="Y" labelX={1102} labelY={565} />
+              <FlowBranch d="M1180 450 H1220" state={unbalanceNoState} label="T" labelX={1200} labelY={442} />
+              <FlowBranch d="M1310 506 V616" state={harmonicsYesState} label="Y" labelX={1322} labelY={565} />
+              <FlowBranch d="M1400 450 H1452" state={harmonicsNoState} label="T" labelX={1426} labelY={442} />
 
               <FlowNode
                 x={420} y={200} width={170} height={86} shape="decision"
@@ -643,11 +727,11 @@ export function AnalysisFlowchart({
                 parameters={changeParameters}
               />
               <FlowNode
-                x={420} y={85} width={125} height={46} shape="terminal"
+                x={420} y={85} width={170} height={48} shape="terminal"
                 lines={["NSF"]} state={outcomes.nsf} outcome inputSide="bottom"
               />
               <FlowNode
-                x={650} y={200} width={145} height={82} shape="decision"
+                x={650} y={200} width={145} height={86} shape="decision"
                 lines={["Terdapat IN?"]} state={neutralNodeState}
                 inputSide="left" outputSides={["bottom"]}
                 extraOutputPorts={[
@@ -657,33 +741,41 @@ export function AnalysisFlowchart({
                 parameters={neutralParameters}
               />
               <FlowNode
-                x={650} y={450} width={180} height={112} shape="decision"
-                lines={["Aktivitas petir dan", "ripple 3 fasa?"]} state={lightningNodeState}
+                x={560} y={345} width={130} height={64} shape="decision"
+                lines={["Aktivitas", "petir?"]} state={lightningNodeState}
                 inputSide="top" outputSides={["bottom"]}
                 parameters={lightningParameters}
               />
               <FlowNode
-                x={650} y={640} width={110} height={48} shape="terminal"
-                lines={["PETIR"]} state={outcomes.lightning} outcome inputSide="top"
+                x={740} y={345} width={130} height={64} shape="decision"
+                lines={["Ripple", "3 fasa?"]} state={rippleNodeState}
+                inputSide="top" outputSides={["bottom"]}
+                parameters={rippleParameters}
               />
               <FlowNode
-                x={1070} y={180} width={160} height={68} shape="process"
+                x={650} y={640} width={130} height={48} shape="terminal"
+                lines={["PETIR"]} state={outcomes.lightning} outcome
+                inputSide="left" extraInputSides={["right"]}
+              />
+              <FlowNode
+                x={1090} y={180} width={160} height={68} shape="process"
                 lines={["Lihat arus", "pra-gangguan"]} state="static"
+                routeActive={loadingReach === "met"}
                 inputSide="left" outputSides={["right"]}
               />
               <FlowNode
-                x={1290} y={180} width={190} height={96} shape="decision"
+                x={1310} y={180} width={180} height={86} shape="decision"
                 lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loadingNodeState}
                 inputSide="left" outputSides={["top", "bottom"]}
                 parameters={loadingParameters}
               />
               <FlowNode
-                x={1540} y={95} width={175} height={48} shape="terminal"
+                x={1540} y={85} width={175} height={48} shape="terminal"
                 lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome inputSide="left"
               />
               <FlowNode
-                x={1540} y={265} width={175} height={48} shape="terminal"
-                lines={["SAGGING", "KONDUKTOR"]} state={outcomes.saggingConductor} outcome inputSide="left"
+                x={1540} y={275} width={175} height={48} shape="terminal"
+                lines={["SAGGING KONDUKTOR"]} state={outcomes.saggingConductor} outcome inputSide="left"
               />
               <FlowNode
                 x={870} y={450} width={180} height={112} shape="decision"
@@ -692,7 +784,7 @@ export function AnalysisFlowchart({
                 parameters={groundParameters}
               />
               <FlowNode
-                x={870} y={640} width={135} height={48} shape="terminal"
+                x={870} y={640} width={180} height={48} shape="terminal"
                 lines={["POHON"]} state={outcomes.tree} outcome inputSide="top"
               />
               <FlowNode
@@ -702,7 +794,7 @@ export function AnalysisFlowchart({
                 parameters={unbalanceParameters}
               />
               <FlowNode
-                x={1090} y={640} width={185} height={48} shape="terminal"
+                x={1090} y={640} width={180} height={48} shape="terminal"
                 lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome inputSide="top"
               />
               <FlowNode
@@ -712,14 +804,15 @@ export function AnalysisFlowchart({
                 parameters={harmonicParameters}
               />
               <FlowNode
-                x={1310} y={640} width={145} height={48} shape="terminal"
+                x={1310} y={640} width={180} height={48} shape="terminal"
                 lines={["HEWAN"]} state={outcomes.animal} outcome inputSide="top"
               />
               <FlowNode
-                x={1615} y={450} width={110} height={48} shape="terminal"
+                x={1540} y={450} width={175} height={48} shape="terminal"
                 lines={["USF"]} state={outcomes.usf} outcome inputSide="left"
               />
             </g>
+            <FlowLegend x={1172.5} y={532} />
           </svg>
         </div>
       </div>
@@ -728,7 +821,7 @@ export function AnalysisFlowchart({
         <span><strong>Pola listrik</strong>{analysis?.faultType ?? "Menunggu analisis..."}</span>
         <span><strong>Penyebab</strong>{causeText}</span>
         {analysis?.animalCriteriaMet === null && (
-          <span className="flowchart-result-note">Data satu siklus belum cukup untuk menilai harmonik.</span>
+          <span className="analysis-flowchart-result-note">Data satu siklus belum cukup untuk menilai harmonik.</span>
         )}
       </section>
     </section>

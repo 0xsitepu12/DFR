@@ -58,10 +58,6 @@
   align-items: center;
   justify-content: flex-end;
   gap: 5px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(14, 25, 40, 0.72);
 }
 
 .flowchart-control-label {
@@ -116,44 +112,6 @@
   color: #9bd9ff;
 }
 
-.analysis-flow-legend {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px 12px;
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.analysis-flow-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.flow-legend-dot {
-  width: 9px;
-  height: 9px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-}
-
-.flow-legend-dot.met {
-  background: var(--green);
-  color: var(--green);
-}
-
-.flow-legend-dot.not-met {
-  background: var(--red);
-  color: var(--red);
-}
-
-.flow-legend-dot.unknown {
-  background: #64758a;
-  color: #64758a;
-}
-
 .analysis-flowchart-panel {
   min-width: 0;
   overflow: hidden;
@@ -189,6 +147,10 @@
 
 .analysis-flow-node-process[data-state="static"] .analysis-flow-node-shape {
   fill: var(--surface-raised);
+  stroke: var(--line-strong);
+}
+
+.analysis-flow-node-process[data-route-active="true"] .analysis-flow-node-shape {
   stroke: var(--blue);
 }
 
@@ -218,8 +180,21 @@
   stroke: var(--line-strong);
 }
 
+/* Outcomes that are not the result recede so the active one stands out. */
+.analysis-flow-node[data-outcome="true"]:is([data-state="not-met"], [data-state="unknown"]) {
+  opacity: 0.45;
+}
+
 .analysis-flow-node[data-outcome="true"][data-state="not-met"] .analysis-flow-node-shape {
   fill: var(--surface-raised);
+  stroke: var(--line-strong);
+}
+
+.analysis-flow-node[data-outcome="true"][data-state="not-met"] .analysis-flow-node-accent {
+  fill: var(--line-strong);
+}
+
+.analysis-flow-node[data-outcome="true"][data-state="not-met"] .analysis-flow-node-port {
   stroke: var(--line-strong);
 }
 
@@ -268,7 +243,7 @@
 
 .analysis-flow-node-parameters {
   fill: var(--muted);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 500;
   pointer-events: none;
 }
@@ -292,13 +267,15 @@
   transition: stroke 160ms ease, stroke-width 160ms ease;
 }
 
+/* Branch colours describe the route, not the answer: the route taken is blue (whether the
+   answer was Y or T); a branch that was not taken stays grey. Green/red belong to nodes. */
 .analysis-flow-branch[data-state="met"] path {
-  stroke: var(--green);
+  stroke: var(--blue);
   stroke-width: 3;
 }
 
-.analysis-flow-branch[data-state="not-met"] path {
-  stroke: var(--red);
+.analysis-flow-branch:is([data-state="not-met"], [data-state="static"]) path {
+  stroke: #3d4c5f;
 }
 
 .analysis-flow-branch[data-state="unknown"] path {
@@ -313,11 +290,41 @@
 }
 
 .analysis-flow-branch[data-state="met"] .analysis-flow-branch-label {
-  fill: #8de0bc;
+  fill: #9bd9ff;
 }
 
-.analysis-flow-branch[data-state="not-met"] .analysis-flow-branch-label {
-  fill: #ffaaaa;
+.analysis-flow-branch:is([data-state="not-met"], [data-state="static"]) .analysis-flow-branch-label {
+  fill: var(--dim);
+}
+
+/* Legend, drawn inside the chart's bottom-right corner so it scales with it. */
+.analysis-flow-legend-box {
+  fill: rgba(12, 20, 33, 0.82);
+  stroke: rgba(145, 161, 181, 0.18);
+  stroke-width: 1;
+}
+
+.analysis-flow-legend-title {
+  fill: var(--dim);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.analysis-flow-legend-note {
+  fill: var(--muted);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.analysis-flow-legend-text {
+  fill: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.analysis-flow-legend .analysis-flow-node-shape {
+  stroke-width: 1.4;
 }
 
 .analysis-flowchart-result {
@@ -360,10 +367,6 @@
 .analysis-flowchart-page:fullscreen .analysis-flowchart-header {
   flex: 0 0 auto;
   padding: 10px 14px;
-}
-
-.analysis-flowchart-page:fullscreen .analysis-flow-legend {
-  display: none;
 }
 
 .analysis-flowchart-page:fullscreen .analysis-flowchart-panel {
@@ -441,10 +444,6 @@
   .analysis-flowchart-header,
   .analysis-flowchart-tools {
     flex-wrap: wrap;
-  }
-
-  .analysis-flow-legend {
-    justify-content: flex-start;
   }
 }
 
