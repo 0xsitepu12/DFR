@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { calculateChecklistRows, type LightningActivity } from "./checklist";
 import { AnalysisFlowchart } from "./AnalysisFlowchart";
+import { causeLikelihood, formatLikelihood } from "./causeLikelihood";
 import { ChecklistPage, ParameterInput } from "./ChecklistPage";
 import { faultClass, formatStationTime } from "./formatters";
 import type { DurationMarkers, TimeBounds } from "./WaveformChart";
@@ -69,6 +70,35 @@ function App() {
     record,
     rippleThresholdPercent,
   ]);
+
+  const likelihood = useMemo(() => {
+    if (!record) return null;
+    return causeLikelihood({
+      metrics: checklistMetrics,
+      analysis,
+      lightningActivity,
+      changeThresholdPercent,
+      rippleThresholdPercent,
+      nominalCurrentAmps: nominalCurrent,
+      groundThresholdAmps: nominalCurrent * groundRatio,
+      sampleRateHz: record.sampleRateHz,
+      lineFrequencyHz: record.lineFrequencyHz,
+    });
+  }, [
+    analysis,
+    changeThresholdPercent,
+    checklistMetrics,
+    groundRatio,
+    lightningActivity,
+    nominalCurrent,
+    record,
+    rippleThresholdPercent,
+  ]);
+  const likelySummary = likelihood?.ranked
+    .filter((cause) => cause.percent >= 1)
+    .slice(0, 3)
+    .map((cause) => `${cause.label} ${formatLikelihood(cause.percent)}`)
+    .join(" · ");
 
   function selectFeeder(feederName: string) {
     setSelectedFeeder(feederName);
@@ -455,7 +485,7 @@ function App() {
                     <>
                       <div className="fault-name">{analysis.faultType}</div>
                       <div className="result-support">
-                        Penyebab (kriteria flowchart): {analysis.cause}
+                        Kemungkinan penyebab: {checklistMetrics && likelySummary ? likelySummary : "menunggu pengukuran"}
                       </div>
                       <div className="result-support">
                         Sampel {sample.toLocaleString("id-ID")} · t = {(sample / record.sampleRateHz).toFixed(4)} s
@@ -544,6 +574,7 @@ function App() {
               rippleThresholdPercent={rippleThresholdPercent}
               sample={sample}
               sampleRateHz={record.sampleRateHz}
+              likelihood={likelihood}
             />
           ) : (
             <ChecklistPage

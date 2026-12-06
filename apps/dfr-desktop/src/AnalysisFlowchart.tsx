@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChecklistMeasurementRow, LightningActivity } from "./checklist";
+import { formatLikelihood, type CauseKey, type CauseLikelihood, type DecisionKey } from "./causeLikelihood";
 import type { DurationMarkers } from "./WaveformChart";
 import type { AnalysisSummary, ChecklistMetrics, HarmonicSpectrum } from "./types";
 import "./AnalysisFlowchart.css";
@@ -24,6 +25,7 @@ interface AnalysisFlowchartProps {
   rippleThresholdPercent: number;
   sample: number;
   sampleRateHz: number;
+  likelihood: CauseLikelihood | null;
 }
 
 function rowState(rows: ChecklistMeasurementRow[], key: string): FlowState {
@@ -151,6 +153,8 @@ function FlowNode({
   extraOutputPorts = [],
   parameters = [],
   routeActive = false,
+  percent = null,
+  yesChance = null,
 }: {
   x: number;
   y: number;
@@ -167,6 +171,10 @@ function FlowNode({
   parameters?: string[];
   /** A process step on the route taken: outlined in the route colour. */
   routeActive?: boolean;
+  /** Outcome boxes: how likely this cause is, 0–100. */
+  percent?: number | null;
+  /** Decision boxes: chance of "Ya", 0–1 (shown in the tooltip). */
+  yesChance?: number | null;
 }) {
   const left = x - width / 2;
   const top = y - height / 2;
@@ -174,6 +182,11 @@ function FlowNode({
   const totalHeight = lines.length * 15 + (label ? 13 : 0);
   const firstLineY = y - totalHeight / 2 + 11;
   const textX = left + 14;
+  const tooltipExtras = [
+    percent !== null ? `kemungkinan ${formatLikelihood(percent)}` : "",
+    yesChance !== null ? `peluang Ya ${formatLikelihood(yesChance * 100)}` : "",
+  ].filter(Boolean);
+  const barWidth = width - 20;
   // A bottom connector runs down the centre line, so parameters end just left of it.
   const hasBottomOutput = outputSides.includes("bottom");
   const parameterX = hasBottomOutput ? x - 8 : left + 5;
@@ -190,9 +203,12 @@ function FlowNode({
       data-state={state}
       data-outcome={outcome}
       data-route-active={routeActive || undefined}
+      data-likely={percent !== null && percent >= 10 ? true : undefined}
       aria-label={`${lines.join(" ")}: ${label || "Alur analisis DFR"}${parameters.length ? `; ${parameters.join("; ")}` : ""}`}
     >
-      <title>{`${lines.join(" ")}${label ? ` — ${label}` : ""}`}</title>
+      <title>
+        {`${lines.join(" ")}${label ? ` — ${label}` : ""}${tooltipExtras.length ? ` (${tooltipExtras.join(", ")})` : ""}`}
+      </title>
       <rect
         className="analysis-flow-node-shape"
         x={left}
@@ -257,6 +273,34 @@ function FlowNode({
           </tspan>
         )}
       </text>
+      {percent !== null && (
+        <>
+          <text
+            className="analysis-flow-node-likelihood"
+            x={left + width - 12}
+            y={firstLineY}
+            textAnchor="end"
+          >
+            {formatLikelihood(percent)}
+          </text>
+          <rect
+            className="analysis-flow-node-likelihood-track"
+            x={left + 10}
+            y={top + height - 4}
+            width={barWidth}
+            height={2}
+            rx={1}
+          />
+          <rect
+            className="analysis-flow-node-likelihood-bar"
+            x={left + 10}
+            y={top + height - 4}
+            width={barWidth * Math.min(Math.max(percent, 0), 100) / 100}
+            height={2}
+            rx={1}
+          />
+        </>
+      )}
       {parameters.length > 0 && (
         <text
           className="analysis-flow-node-parameters"
@@ -303,8 +347,7 @@ function FlowBranch({
 }
 
 /** Single column, as wide as the outcome column it sits under. */
-function FlowLegend({ x, y }: { x: number; y: number }) {
-  const width = 175;
+function FlowLegend({ x, y, width }: { x: number; y: number; width: number }) {
   const items: { kind: "node" | "branch"; state: FlowElementState; label: string }[] = [
     { kind: "node", state: "met", label: "Terpenuhi" },
     { kind: "node", state: "not-met", label: "Tidak terpenuhi" },
@@ -355,6 +398,7 @@ export function AnalysisFlowchart({
   rippleThresholdPercent,
   sample,
   sampleRateHz,
+  likelihood,
 }: AnalysisFlowchartProps) {
   const flowchartRef = useRef<HTMLElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -589,7 +633,7 @@ export function AnalysisFlowchart({
   const sampleTime = (sample / sampleRateHz).toFixed(4);
   // The flowchart's own result: the paths are exclusive, so at most one outcome is met.
   // (The backend cause only recognises "Hewan", so it would contradict the chart.)
-  const outcomeLabels: Record<keyof typeof outcomes, string> = {
+  const outcomeLabels: Record<CauseKey, string> = {
     nsf: "NSF",
     lightning: "Petir",
     tree: "Pohon",
@@ -599,7 +643,7 @@ export function AnalysisFlowchart({
     saggingConductor: "Sagging konduktor",
     flyingObject: "Flying object",
   };
-  const activeOutcome = (Object.keys(outcomes) as (keyof typeof outcomes)[]).find(
+  const activeOutcome = (Object.keys(outcomes) as CauseKey[]).find(
     (key) => outcomes[key] === "met",
   );
   const causeText = activeOutcome
@@ -607,6 +651,13 @@ export function AnalysisFlowchart({
     : analysis
       ? "Belum dapat ditentukan (data belum cukup)"
       : "Menunggu hasil analisis";
+  // Percentages need the measurements; without them every box would just read 50%.
+  const showLikelihood = likelihood !== null && metrics !== null;
+  const causePercent = (key: CauseKey) => (showLikelihood ? likelihood.percent[key] : null);
+  const yesChance = (key: DecisionKey) => (showLikelihood ? likelihood.decisions[key] : null);
+  const likelyCauses = showLikelihood
+    ? likelihood.ranked.filter((cause) => cause.percent >= 1).slice(0, 3)
+    : [];
 
   return (
     <section ref={flowchartRef} className="page-content analysis-flowchart-page">
@@ -685,7 +736,7 @@ export function AnalysisFlowchart({
               Diagram bercabang untuk mengenali NSF, petir, pohon, konduktor putus, hewan,
               USF, sagging konduktor, dan flying object. Warna mengikuti hasil pengukuran.
             </desc>
-            {/* Grid: decision columns at 870/1090/1310, outcome column at 1540 (pre-translate). */}
+            {/* Grid: decision columns at 870/1090/1310, outcome column at 1540, 195 wide (pre-translate). */}
             <FlowBranch d="M10 200 H55" state="met" />
             <g transform="translate(-280 0)">
               <FlowBranch d="M505 200 H577" state={changesYes} label="Y" labelX={524} labelY={192} />
@@ -711,28 +762,28 @@ export function AnalysisFlowchart({
                 labelY={172}
               />
               <FlowBranch d="M1170 180 H1220" state={stateAlongPath(loadingReach, "met")} />
-              <FlowBranch d="M1310 137 V85 H1452" state={loadingNoState} label="T" labelX={1322} labelY={114} />
-              <FlowBranch d="M1310 223 V275 H1452" state={loadingYesState} label="Y" labelX={1322} labelY={252} />
+              <FlowBranch d="M1310 137 V85 H1442" state={loadingNoState} label="T" labelX={1322} labelY={114} />
+              <FlowBranch d="M1310 223 V275 H1442" state={loadingYesState} label="Y" labelX={1322} labelY={252} />
               <FlowBranch d="M870 506 V616" state={groundYesState} label="Y" labelX={882} labelY={565} />
               <FlowBranch d="M960 450 H1000" state={groundNoState} label="T" labelX={980} labelY={442} />
               <FlowBranch d="M1090 506 V616" state={unbalanceYesState} label="Y" labelX={1102} labelY={565} />
               <FlowBranch d="M1180 450 H1220" state={unbalanceNoState} label="T" labelX={1200} labelY={442} />
               <FlowBranch d="M1310 506 V616" state={harmonicsYesState} label="Y" labelX={1322} labelY={565} />
-              <FlowBranch d="M1400 450 H1452" state={harmonicsNoState} label="T" labelX={1426} labelY={442} />
+              <FlowBranch d="M1400 450 H1442" state={harmonicsNoState} label="T" labelX={1421} labelY={442} />
 
               <FlowNode
                 x={420} y={200} width={170} height={86} shape="decision"
-                lines={["Ada perubahan", "arus dan tegangan?"]} state={change}
+                lines={["Ada perubahan", "arus dan tegangan?"]} state={change} yesChance={yesChance("change")}
                 inputSide="left" outputSides={["top", "right"]}
                 parameters={changeParameters}
               />
               <FlowNode
                 x={420} y={85} width={170} height={48} shape="terminal"
-                lines={["NSF"]} state={outcomes.nsf} outcome inputSide="bottom"
+                lines={["NSF"]} state={outcomes.nsf} outcome percent={causePercent("nsf")} inputSide="bottom"
               />
               <FlowNode
                 x={650} y={200} width={145} height={86} shape="decision"
-                lines={["Terdapat IN?"]} state={neutralNodeState}
+                lines={["Terdapat IN?"]} state={neutralNodeState} yesChance={yesChance("neutral")}
                 inputSide="left" outputSides={["bottom"]}
                 extraOutputPorts={[
                   { side: "right", offset: -20 },
@@ -742,19 +793,19 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={560} y={345} width={130} height={64} shape="decision"
-                lines={["Aktivitas", "petir?"]} state={lightningNodeState}
+                lines={["Aktivitas", "petir?"]} state={lightningNodeState} yesChance={yesChance("lightning")}
                 inputSide="top" outputSides={["bottom"]}
                 parameters={lightningParameters}
               />
               <FlowNode
                 x={740} y={345} width={130} height={64} shape="decision"
-                lines={["Ripple", "3 fasa?"]} state={rippleNodeState}
+                lines={["Ripple", "3 fasa?"]} state={rippleNodeState} yesChance={yesChance("ripple")}
                 inputSide="top" outputSides={["bottom"]}
                 parameters={rippleParameters}
               />
               <FlowNode
                 x={650} y={640} width={130} height={48} shape="terminal"
-                lines={["PETIR"]} state={outcomes.lightning} outcome
+                lines={["PETIR"]} state={outcomes.lightning} outcome percent={causePercent("lightning")}
                 inputSide="left" extraInputSides={["right"]}
               />
               <FlowNode
@@ -765,54 +816,54 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={1310} y={180} width={180} height={86} shape="decision"
-                lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loadingNodeState}
+                lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loadingNodeState} yesChance={yesChance("loading")}
                 inputSide="left" outputSides={["top", "bottom"]}
                 parameters={loadingParameters}
               />
               <FlowNode
-                x={1540} y={85} width={175} height={48} shape="terminal"
-                lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome inputSide="left"
+                x={1540} y={85} width={195} height={48} shape="terminal"
+                lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome percent={causePercent("flyingObject")} inputSide="left"
               />
               <FlowNode
-                x={1540} y={275} width={175} height={48} shape="terminal"
-                lines={["SAGGING KONDUKTOR"]} state={outcomes.saggingConductor} outcome inputSide="left"
+                x={1540} y={275} width={195} height={48} shape="terminal"
+                lines={["SAGGING KONDUKTOR"]} state={outcomes.saggingConductor} outcome percent={causePercent("saggingConductor")} inputSide="left"
               />
               <FlowNode
                 x={870} y={450} width={180} height={112} shape="decision"
-                lines={["IN 0,6–0,9 pu", "≥120 ms dan", "tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState}
+                lines={["IN 0,6–0,9 pu", "≥120 ms dan", "tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState} yesChance={yesChance("groundRise")}
                 inputSide="top" outputSides={["bottom", "right"]}
                 parameters={groundParameters}
               />
               <FlowNode
                 x={870} y={640} width={180} height={48} shape="terminal"
-                lines={["POHON"]} state={outcomes.tree} outcome inputSide="top"
+                lines={["POHON"]} state={outcomes.tree} outcome percent={causePercent("tree")} inputSide="top"
               />
               <FlowNode
                 x={1090} y={450} width={180} height={112} shape="decision"
-                lines={["Unbalance arus dan", "tegangan fasa turun", "mendekati nol?"]} state={unbalanceNodeState}
+                lines={["Unbalance arus dan", "tegangan fasa turun", "mendekati nol?"]} state={unbalanceNodeState} yesChance={yesChance("unbalance")}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={unbalanceParameters}
               />
               <FlowNode
                 x={1090} y={640} width={180} height={48} shape="terminal"
-                lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome inputSide="top"
+                lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome percent={causePercent("brokenConductor")} inputSide="top"
               />
               <FlowNode
                 x={1310} y={450} width={180} height={112} shape="decision"
-                lines={["Gangguan 1 fasa tanah;", "harmonik arus 2/4/6", "≥3%, THD ≥20%?"]} state={harmonicsNodeState}
+                lines={["Gangguan 1 fasa tanah;", "harmonik arus 2/4/6", "≥3%, THD ≥20%?"]} state={harmonicsNodeState} yesChance={yesChance("harmonics")}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={harmonicParameters}
               />
               <FlowNode
                 x={1310} y={640} width={180} height={48} shape="terminal"
-                lines={["HEWAN"]} state={outcomes.animal} outcome inputSide="top"
+                lines={["HEWAN"]} state={outcomes.animal} outcome percent={causePercent("animal")} inputSide="top"
               />
               <FlowNode
-                x={1540} y={450} width={175} height={48} shape="terminal"
-                lines={["USF"]} state={outcomes.usf} outcome inputSide="left"
+                x={1540} y={450} width={195} height={48} shape="terminal"
+                lines={["USF"]} state={outcomes.usf} outcome percent={causePercent("usf")} inputSide="left"
               />
             </g>
-            <FlowLegend x={1172.5} y={532} />
+            <FlowLegend x={1162.5} y={532} width={195} />
           </svg>
         </div>
       </div>
@@ -820,6 +871,24 @@ export function AnalysisFlowchart({
       <section className="panel analysis-flowchart-result" aria-label="Hasil analisis pada sampel terpilih">
         <span><strong>Pola listrik</strong>{analysis?.faultType ?? "Menunggu analisis..."}</span>
         <span><strong>Penyebab</strong>{causeText}</span>
+        {likelyCauses.length > 0 && (
+          <span
+            className="analysis-flowchart-likelihood"
+            title={
+              "Tiap kotak keputusan diberi peluang Ya dari seberapa jauh nilai ukur melewati " +
+              "ambangnya (tepat di ambang = 50%). Persentase penyebab = perkalian peluang di " +
+              "sepanjang jalurnya, jadi totalnya 100%. Ini skor keyakinan berbasis aturan, " +
+              "bukan statistik. Petir manual: Ya 90%, Tidak 5%, belum diisi 10%."
+            }
+          >
+            <strong>Kemungkinan</strong>
+            {likelyCauses.map((cause, index) => (
+              <em key={cause.key} data-rank={index}>
+                {cause.label} {formatLikelihood(cause.percent)}
+              </em>
+            ))}
+          </span>
+        )}
         {analysis?.animalCriteriaMet === null && (
           <span className="analysis-flowchart-result-note">Data satu siklus belum cukup untuk menilai harmonik.</span>
         )}

@@ -198,6 +198,39 @@
   stroke: var(--line-strong);
 }
 
+/* A runner-up cause with a real share stays readable instead of fully receding. */
+.analysis-flow-node[data-outcome="true"][data-likely="true"]:is([data-state="not-met"], [data-state="unknown"]) {
+  opacity: 0.8;
+}
+
+.analysis-flow-node-likelihood {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.analysis-flow-node[data-state="met"] .analysis-flow-node-likelihood {
+  fill: #8de0bc;
+}
+
+.analysis-flow-node-likelihood-track {
+  fill: rgba(145, 161, 181, 0.14);
+}
+
+.analysis-flow-node-likelihood-bar {
+  fill: #64758a;
+}
+
+.analysis-flow-node[data-likely="true"] .analysis-flow-node-likelihood-bar {
+  fill: var(--blue);
+}
+
+.analysis-flow-node[data-state="met"] .analysis-flow-node-likelihood-bar {
+  fill: var(--green);
+}
+
 .analysis-flow-node-accent {
   fill: var(--line-strong);
 }
@@ -348,6 +381,27 @@
   font-size: 9px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.analysis-flowchart-likelihood {
+  cursor: help;
+}
+
+.analysis-flowchart-likelihood em {
+  color: var(--muted);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-flowchart-likelihood em[data-rank="0"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.analysis-flowchart-likelihood em + em::before {
+  margin-right: 7px;
+  color: var(--dim);
+  content: "·";
 }
 
 .analysis-flowchart-result-note {
