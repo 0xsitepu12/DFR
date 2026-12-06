@@ -11,7 +11,6 @@ import {
   type TimeBounds,
 } from "./WaveformChart";
 import type {
-  AnalysisSummary,
   ChecklistMetrics,
   FeederSummary,
   HarmonicSpectrum,
@@ -21,8 +20,6 @@ import type {
 
 export function WaveformPage({
   record,
-  analysis,
-  sample,
   metrics,
   metricsError,
   measurementRows,
@@ -32,20 +29,14 @@ export function WaveformPage({
   groundThresholdAmps,
   rippleThresholdPercent,
   feeder,
-  selectedFeederName,
   waveforms,
   timeBounds,
   durationMarkers,
   onDurationMarkerChange,
   onBoundsChange,
-  onFeederChange,
-  onZoom,
-  onResetZoom,
   onSelectAnalysis,
 }: {
   record: RecordSummary;
-  analysis: AnalysisSummary | null;
-  sample: number;
   metrics: ChecklistMetrics | null;
   metricsError: string;
   measurementRows: ChecklistMeasurementRow[];
@@ -55,15 +46,11 @@ export function WaveformPage({
   groundThresholdAmps: number;
   rippleThresholdPercent: number;
   feeder: FeederSummary | null;
-  selectedFeederName: string;
   waveforms: WaveSeries[];
   timeBounds: TimeBounds;
   durationMarkers: DurationMarkers;
   onDurationMarkerChange: (index: MarkerIndex, value: number) => void;
   onBoundsChange: (bounds: [number, number]) => void;
-  onFeederChange: (feederName: string) => void;
-  onZoom: (factor: number) => void;
-  onResetZoom: () => void;
   onSelectAnalysis: () => void;
 }) {
   if (!feeder) {
@@ -80,54 +67,6 @@ export function WaveformPage({
 
   return (
     <section className="page-content waveform-page">
-      <div className="waveform-toolbar">
-        <div>
-          <div className="eyebrow">REKAMAN WAVEFORM</div>
-          <div className="waveform-feeder-title">
-            {record.feeders.length > 1 ? (
-              <select
-                className="waveform-feeder-select"
-                aria-label="Pilih feeder"
-                value={selectedFeederName}
-                onChange={(event) => onFeederChange(event.target.value)}
-              >
-                {record.feeders.map((item) => (
-                  <option key={item.name} value={item.name}>{item.name}</option>
-                ))}
-              </select>
-            ) : (
-              <h1>{selectedFeederName}</h1>
-            )}
-          </div>
-          <p>
-            Mulai rekam {formatStationTime(record.startEpochSecondsLocal, true)}
-            <span className="meta-dot" />
-            Trigger {formatStationTime(
-              record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz,
-              true,
-            )}
-          </p>
-        </div>
-        <div className="zoom-actions">
-          <div className="duration-readout" aria-live="polite">
-            <span className="duration-marker-label marker-start">
-              Awal · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[0] / 1000)}
-            </span>
-            <strong>{((durationMarkers[1] - durationMarkers[0]) / 1000).toFixed(3)} s</strong>
-            <span className="duration-marker-label marker-end">
-              Akhir · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[1] / 1000)}
-            </span>
-          </div>
-          <button className="button-subtle" onClick={() => onZoom(0.8)}>Zoom +</button>
-          <button className="button-subtle" onClick={() => onZoom(1.25)}>Zoom −</button>
-          <button className="button-subtle" onClick={onResetZoom}>Reset tampilan</button>
-        </div>
-      </div>
-      <RecordingAnalysisSummary
-        analysis={analysis}
-        sample={sample}
-        record={record}
-      />
       <div className="waveform-analysis-layout">
         <div className="waveform-main">
           {waveforms.length ? (
@@ -142,9 +81,6 @@ export function WaveformPage({
           ) : (
             <div className="panel loading-wave">Memuat waveform feeder...</div>
           )}
-          <div className="waveform-hint">
-            Seret kedua garis warna untuk mengukur durasi · Scroll untuk zoom · Rentang waktu dan penanda tersinkron pada semua channel
-          </div>
         </div>
         <div className="waveform-side-panels">
           <LightningIndicatorsPanel
@@ -168,50 +104,59 @@ export function WaveformPage({
   );
 }
 
-function RecordingAnalysisSummary({
-  analysis,
-  sample,
+/** Compact chart controls shown in the tab bar while the Grafik tab is open. */
+export function WaveformToolbar({
   record,
+  selectedFeederName,
+  durationMarkers,
+  onFeederChange,
+  onZoom,
+  onResetZoom,
 }: {
-  analysis: AnalysisSummary | null;
-  sample: number;
   record: RecordSummary;
+  selectedFeederName: string;
+  durationMarkers: DurationMarkers;
+  onFeederChange: (feederName: string) => void;
+  onZoom: (factor: number) => void;
+  onResetZoom: () => void;
 }) {
-  const severityLabel =
-    analysis?.severity === "danger"
-      ? "Gangguan"
-      : analysis?.severity === "warning"
-        ? "Perlu ditinjau"
-        : analysis
-          ? "Normal"
-          : "Menghitung";
-  const location = analysis?.location
-    ? `${analysis.location.distanceKm.toFixed(2)} km · ${analysis.location.percentOfLine.toFixed(1)}% saluran`
-    : analysis?.locationMessage ?? "Menunggu hasil";
+  const triggerTime = formatStationTime(
+    record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz,
+    true,
+  );
 
   return (
-    <section className="panel waveform-analysis-summary" aria-label="Hasil analisa rekaman">
-      <div className="waveform-analysis-main">
-        <div className="eyebrow">POLA KELISTRIKAN</div>
-        <strong>{analysis?.faultType ?? "Menghitung klasifikasi..."}</strong>
-        <span>
-          Penyebab (flowchart): {analysis?.cause ?? "Menganalisis penyebab..."}
+    <div className="tabbar-tools">
+      {record.feeders.length > 1 ? (
+        <select
+          className="tabbar-feeder-select"
+          aria-label="Pilih feeder"
+          title={`Trigger ${triggerTime}`}
+          value={selectedFeederName}
+          onChange={(event) => onFeederChange(event.target.value)}
+        >
+          {record.feeders.map((item) => (
+            <option key={item.name} value={item.name}>{item.name}</option>
+          ))}
+        </select>
+      ) : (
+        <strong className="tabbar-feeder-name" title={`Trigger ${triggerTime}`}>
+          {selectedFeederName}
+        </strong>
+      )}
+      <div className="duration-readout" aria-live="polite">
+        <span className="duration-marker-label marker-start">
+          Awal · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[0] / 1000)}
+        </span>
+        <strong>{((durationMarkers[1] - durationMarkers[0]) / 1000).toFixed(3)} s</strong>
+        <span className="duration-marker-label marker-end">
+          Akhir · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[1] / 1000)}
         </span>
       </div>
-      <span className={`waveform-analysis-status ${analysis?.severity ?? "pending"}`}>
-        {severityLabel}
-      </span>
-      <div className="waveform-analysis-item">
-        <span>Lokasi</span>
-        <strong>{location}</strong>
-      </div>
-      <div className="waveform-analysis-item">
-        <span>Titik</span>
-        <strong>
-          {sample.toLocaleString("id-ID")} · {(sample / record.sampleRateHz).toFixed(3)} s
-        </strong>
-      </div>
-    </section>
+      <button className="button-subtle tabbar-button" onClick={() => onZoom(0.8)} aria-label="Zoom in">Zoom +</button>
+      <button className="button-subtle tabbar-button" onClick={() => onZoom(1.25)} aria-label="Zoom out">Zoom −</button>
+      <button className="button-subtle tabbar-button" onClick={onResetZoom}>Reset</button>
+    </div>
   );
 }
 

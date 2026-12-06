@@ -20,6 +20,10 @@
   --green: #39cb8b;
   --amber: #e3a331;
   --red: #f06469;
+  /* Fixed chrome heights (border included) so full-height pages fit laptop screens. */
+  --topbar-height: 44px;
+  --tabbar-height: 34px;
+  --chrome-height: calc(var(--topbar-height) + var(--tabbar-height));
 }
 
 * {
@@ -58,11 +62,11 @@ select:focus-visible {
 
 .topbar {
   display: flex;
-  min-height: 74px;
+  height: var(--topbar-height);
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 12px 30px;
+  padding: 0 20px;
   border-bottom: 1px solid rgba(145, 161, 181, 0.12);
   background: rgba(15, 25, 39, 0.92);
 }
@@ -72,32 +76,31 @@ select:focus-visible {
 .record-identity,
 .card-heading,
 .sample-title,
-.result-heading,
-.zoom-actions {
+.result-heading {
   display: flex;
   align-items: center;
 }
 
 .brand-lockup {
-  gap: 12px;
+  gap: 9px;
   flex-shrink: 0;
 }
 
 .brand-mark {
   display: grid;
-  width: 38px;
-  height: 38px;
+  width: 26px;
+  height: 26px;
   place-items: center;
   border: 1px solid rgba(46, 175, 255, 0.48);
-  border-radius: 11px;
+  border-radius: 7px;
   background: linear-gradient(145deg, rgba(46, 175, 255, 0.2), rgba(46, 175, 255, 0.04));
   color: #70c8ff;
-  font-size: 19px;
+  font-size: 13px;
   font-weight: 700;
 }
 
 .brand-title {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -111,7 +114,12 @@ select:focus-visible {
 }
 
 .brand-subtitle {
-  margin-top: 2px;
+  margin-top: 1px;
+}
+
+.topbar .button-primary {
+  min-height: 28px;
+  padding: 0 12px;
 }
 
 .header-actions {
@@ -215,7 +223,7 @@ select:focus-visible {
 
 .empty-state {
   display: flex;
-  min-height: calc(100vh - 75px);
+  min-height: calc(100vh - var(--topbar-height));
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -284,10 +292,10 @@ select:focus-visible {
 
 .tabbar {
   display: flex;
-  height: 48px;
+  height: var(--tabbar-height);
   align-items: stretch;
   gap: 4px;
-  padding: 0 30px;
+  padding: 0 20px;
   border-bottom: 1px solid rgba(145, 161, 181, 0.12);
   background: rgba(15, 25, 39, 0.6);
 }
@@ -327,7 +335,7 @@ select:focus-visible {
 
 .tab-symbol {
   color: inherit;
-  font-size: 17px;
+  font-size: 14px;
 }
 
 .record-meta {
@@ -360,7 +368,7 @@ select:focus-visible {
 
 .checklist-page {
   width: 100%;
-  min-height: calc(100vh - 122px);
+  min-height: calc(100vh - var(--chrome-height));
 }
 
 .checklist-heading {
@@ -1322,131 +1330,51 @@ input[type="range"] {
 .waveform-page {
   width: 100%;
   max-width: none;
-  height: calc(100dvh - 122px);
+  height: calc(100dvh - var(--chrome-height));
   min-height: 0;
   gap: 8px;
   overflow: hidden;
-  padding: 10px 16px 8px;
+  padding: 8px 12px;
 }
 
-.waveform-toolbar {
+/* Chart controls that live in the tab bar while the Grafik tab is open. */
+.tabbar-tools {
   display: flex;
-  min-height: 42px;
+  min-width: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
+  gap: 6px;
+  margin-left: auto;
 }
 
-.waveform-toolbar h1 {
-  margin: 1px 0 2px;
-  font-size: 16px;
-  letter-spacing: -0.02em;
-}
-
-.waveform-feeder-title {
-  min-height: 21px;
-}
-
-.waveform-feeder-select {
-  min-width: 180px;
-  min-height: 27px;
-  margin: 0;
-  padding: 3px 28px 3px 8px;
+.tabbar-feeder-select {
+  min-width: 120px;
+  height: 24px;
+  padding: 0 24px 0 8px;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: #142032;
   color: var(--text);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
 }
 
-.waveform-toolbar p {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  color: var(--muted);
-  font-family: "DM Mono", Consolas, monospace;
-  font-size: 9px;
+.tabbar-feeder-name {
+  font-size: 12px;
 }
 
-.waveform-analysis-summary {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 1fr) minmax(0, 0.8fr);
-  align-items: center;
-  gap: 8px 14px;
-  padding: 8px 12px;
-}
-
-.waveform-analysis-main,
-.waveform-analysis-item {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.waveform-analysis-main > strong,
-.waveform-analysis-item > strong {
-  overflow: hidden;
-  color: var(--text);
+.tabbar-button {
+  min-height: 24px;
+  padding: 0 9px;
   font-size: 11px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.waveform-analysis-item > span {
-  color: var(--muted);
-  font-size: 9px;
-}
-
-.waveform-analysis-main > span {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.waveform-analysis-status {
-  padding: 4px 7px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: var(--muted);
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.waveform-analysis-status.normal {
-  border-color: rgba(57, 203, 139, 0.24);
-  background: rgba(57, 203, 139, 0.08);
-  color: #8de0bc;
-}
-
-.waveform-analysis-status.warning {
-  border-color: rgba(209, 121, 20, 0.3);
-  background: rgba(209, 121, 20, 0.09);
-  color: #e7bd83;
-}
-
-.waveform-analysis-status.danger {
-  border-color: rgba(242, 98, 98, 0.3);
-  background: rgba(242, 98, 98, 0.09);
-  color: #ffaaaa;
-}
-
-.zoom-actions {
-  gap: 7px;
 }
 
 .duration-readout {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
-  margin-right: 5px;
-  padding: 5px 9px;
+  overflow: hidden;
+  padding: 3px 9px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: rgba(14, 25, 40, 0.72);
@@ -1720,11 +1648,23 @@ input[type="range"] {
   width: 100%;
   min-width: 0;
   min-height: 0;
-  flex: 1;
+  flex: 1 1 0;
   grid-template-columns: 64px minmax(0, 1fr);
-  align-items: center;
-  padding: 4px 8px 4px 10px;
+  /* A definite row height lets Chart.js size the canvas to the row instead of overflowing it. */
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+  padding: 2px 8px 2px 10px;
   border-bottom: 1px solid #c8d4e0;
+}
+
+/* The first row also carries the time axis; give it extra height so plot areas stay equal. */
+.waveform-row:first-child {
+  flex-grow: 1.3;
+}
+
+.waveform-label {
+  align-self: center;
 }
 
 .waveform-row:last-child {
@@ -1759,14 +1699,10 @@ input[type="range"] {
   width: 100%;
   height: 100%;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
-
-.waveform-hint {
-  min-height: 16px;
-  color: var(--dim);
-  font-size: 10px;
-}
 
 .harmonic-panel {
   display: flex;
@@ -1909,7 +1845,7 @@ input[type="range"] {
 @media (max-width: 1180px) {
   .waveform-page {
     height: auto;
-    min-height: calc(100dvh - 122px);
+    min-height: calc(100dvh - var(--chrome-height));
     overflow: visible;
   }
 
@@ -1983,14 +1919,6 @@ input[type="range"] {
     flex-direction: column;
   }
 
-  .waveform-analysis-summary {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .waveform-analysis-item {
-    grid-column: span 1;
-  }
-
   .checklist-progress {
     align-items: flex-start;
   }
@@ -2024,21 +1952,8 @@ input[type="range"] {
     order: 3;
   }
 
-  .waveform-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .zoom-actions {
-    flex-wrap: wrap;
-  }
-
-  .duration-readout {
-    order: -1;
-  }
-
   .waveform-page {
-    min-height: calc(100vh - 122px);
+    min-height: calc(100vh - var(--chrome-height));
   }
 
   .waveform-analysis-layout {
@@ -2053,10 +1968,6 @@ input[type="range"] {
     grid-template-columns: 86px minmax(0, 1fr);
     padding-right: 7px;
     padding-left: 8px;
-  }
-
-  .waveform-chart {
-    height: 120px;
   }
 
   .harmonic-chart {

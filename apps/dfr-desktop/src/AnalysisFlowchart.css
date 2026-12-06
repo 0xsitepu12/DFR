@@ -7,35 +7,49 @@
   gap: 10px;
 }
 
+/* One slim row so the flowchart below gets the height. */
 .analysis-flowchart-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  gap: 16px 28px;
-  padding: 16px 18px;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 6px 12px;
+}
+
+.analysis-flowchart-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  cursor: help;
 }
 
 .analysis-flowchart-header h1 {
-  margin: 5px 0 6px;
+  margin: 0;
   color: var(--text);
-  font-size: 19px;
-  letter-spacing: -0.02em;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
-.analysis-flowchart-header p {
-  max-width: 900px;
-  margin: 0;
+.analysis-flowchart-meta {
+  overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .analysis-flowchart-tools {
   display: flex;
-  min-width: 390px;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.flowchart-fullscreen-button {
+  min-height: 26px;
+  font-size: 11px;
 }
 
 .flowchart-lightning-control {
@@ -43,8 +57,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px;
-  padding: 5px;
+  gap: 5px;
+  padding: 2px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(14, 25, 40, 0.72);
@@ -67,8 +81,8 @@
 }
 
 .flowchart-lightning-options button {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 22px;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
@@ -106,9 +120,9 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px 16px;
+  gap: 4px 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .analysis-flow-legend span {
@@ -348,16 +362,8 @@
   padding: 10px 14px;
 }
 
-.analysis-flowchart-page:fullscreen .analysis-flowchart-header p,
 .analysis-flowchart-page:fullscreen .analysis-flow-legend {
   display: none;
-}
-
-.analysis-flowchart-page:fullscreen .analysis-flowchart-tools {
-  min-width: 0;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
 }
 
 .analysis-flowchart-page:fullscreen .analysis-flowchart-panel {
@@ -394,7 +400,7 @@
 
 @media (min-width: 1101px) and (min-height: 680px) {
   .page-content.analysis-flowchart-page {
-    height: calc(100dvh - 122px);
+    height: calc(100dvh - var(--chrome-height));
     min-height: 0;
     overflow: hidden;
     gap: 8px;
@@ -432,18 +438,13 @@
 }
 
 @media (max-width: 1100px) {
-  .analysis-flowchart-header {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
+  .analysis-flowchart-header,
+  .analysis-flowchart-tools {
+    flex-wrap: wrap;
   }
 
   .analysis-flow-legend {
     justify-content: flex-start;
-  }
-
-  .analysis-flowchart-tools {
-    min-width: 0;
-    align-items: flex-start;
   }
 }
 

@@ -6,7 +6,7 @@ import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import { ChecklistPage, ParameterInput } from "./ChecklistPage";
 import { faultClass, formatStationTime } from "./formatters";
 import type { DurationMarkers, TimeBounds } from "./WaveformChart";
-import { WaveformPage } from "./WaveformPage";
+import { WaveformPage, WaveformToolbar } from "./WaveformPage";
 import type {
   AnalysisSummary,
   ChecklistMetrics,
@@ -20,7 +20,7 @@ type ActiveTab = "analysis" | "checklist" | "waveform" | "flowchart";
 function App() {
   const [record, setRecord] = useState<RecordSummary | null>(null);
   const [selectedFeeder, setSelectedFeeder] = useState("");
-  const [activeTab, setActiveTab] = useState<ActiveTab>("analysis");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("waveform");
   const [sample, setSample] = useState(0);
   const [lengthKm, setLengthKm] = useState(100);
   const [x1, setX1] = useState(0.4);
@@ -274,6 +274,12 @@ function App() {
         <>
           <nav className="tabbar" aria-label="Bagian aplikasi">
             <button
+              className={activeTab === "waveform" ? "tab active" : "tab"}
+              onClick={() => setActiveTab("waveform")}
+            >
+              <span className="tab-symbol">⌁</span> Grafik
+            </button>
+            <button
               className={activeTab === "analysis" ? "tab active" : "tab"}
               onClick={() => setActiveTab("analysis")}
             >
@@ -286,24 +292,29 @@ function App() {
               <span className="tab-symbol">▤</span> Data pengukuran
             </button>
             <button
-              className={activeTab === "waveform" ? "tab active" : "tab"}
-              onClick={() => setActiveTab("waveform")}
-            >
-              <span className="tab-symbol">⌁</span> Grafik
-            </button>
-            <button
               className={activeTab === "flowchart" ? "tab active" : "tab"}
               onClick={() => setActiveTab("flowchart")}
             >
               <span className="tab-symbol" aria-hidden="true">◇</span> Alur analisis
             </button>
-            <div className="record-meta">
-              <span>{record.lineFrequencyHz} Hz</span>
-              <span className="meta-dot" />
-              <span>{record.sampleRateHz.toLocaleString("id-ID")} Hz sampling</span>
-              <span className="meta-dot" />
-              <span>{record.channels.filter((channel) => !channel.digital).length} analog</span>
-            </div>
+            {activeTab === "waveform" && feeder ? (
+              <WaveformToolbar
+                record={record}
+                selectedFeederName={selectedFeederName}
+                durationMarkers={durationMarkers}
+                onFeederChange={selectFeeder}
+                onZoom={zoomAll}
+                onResetZoom={() => setTimeBounds(null)}
+              />
+            ) : (
+              <div className="record-meta">
+                <span>{record.lineFrequencyHz} Hz</span>
+                <span className="meta-dot" />
+                <span>{record.sampleRateHz.toLocaleString("id-ID")} Hz sampling</span>
+                <span className="meta-dot" />
+                <span>{record.channels.filter((channel) => !channel.digital).length} analog</span>
+              </div>
+            )}
           </nav>
 
           {activeTab === "analysis" ? (
@@ -497,8 +508,6 @@ function App() {
           ) : activeTab === "waveform" ? (
             <WaveformPage
               record={record}
-              analysis={analysis}
-              sample={sample}
               metrics={checklistMetrics}
               metricsError={checklistMetricsError}
               measurementRows={checklistRows}
@@ -508,7 +517,6 @@ function App() {
               groundThresholdAmps={nominalCurrent * groundRatio}
               rippleThresholdPercent={rippleThresholdPercent}
               feeder={feeder}
-              selectedFeederName={selectedFeederName}
               waveforms={waveforms}
               timeBounds={timeBounds}
               durationMarkers={durationMarkers}
@@ -520,9 +528,6 @@ function App() {
                 );
               }}
               onBoundsChange={updateTimeBounds}
-              onFeederChange={selectFeeder}
-              onZoom={zoomAll}
-              onResetZoom={() => setTimeBounds(null)}
               onSelectAnalysis={() => setActiveTab("analysis")}
             />
           ) : activeTab === "flowchart" ? (

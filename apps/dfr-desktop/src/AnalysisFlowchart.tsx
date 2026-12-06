@@ -521,25 +521,21 @@ export function AnalysisFlowchart({
   return (
     <section ref={flowchartRef} className="page-content analysis-flowchart-page">
       <header className="panel analysis-flowchart-header">
-        <div>
-          <div className="eyebrow">ALUR ANALISIS DFR</div>
+        <div
+          className="analysis-flowchart-title"
+          title={
+            `Alur mengikuti flowchart aset. Status diperbarui dari pengukuran pada sampel ` +
+            `${sample.toLocaleString("id-ID")} (${sampleTime} s) dan rentang kejadian terpilih. ` +
+            `IN diperiksa otomatis; jika ada IN, aktivitas petir dikonfirmasi sebelum pemeriksaan lanjutan. ` +
+            `Tegangan pu dibandingkan dengan nilai pra-gangguan; “mendekati nol” berarti ≤10%.`
+          }
+        >
           <h1>Flowchart penyebab gangguan</h1>
-          <p>
-            Alur mengikuti flowchart aset. Status diperbarui dari pengukuran pada sampel{" "}
-            {sample.toLocaleString("id-ID")} ({sampleTime} s) dan rentang kejadian terpilih.
-            IN diperiksa otomatis; jika ada IN, aktivitas petir dikonfirmasi sebelum pemeriksaan lanjutan.
-            Tegangan pu dibandingkan dengan nilai pra-gangguan; “mendekati nol” berarti ≤10%.
-          </p>
+          <span className="analysis-flowchart-meta">
+            Sampel {sample.toLocaleString("id-ID")} · {sampleTime} s
+          </span>
         </div>
         <div className="analysis-flowchart-tools">
-          <button
-            type="button"
-            className="button-subtle flowchart-fullscreen-button"
-            aria-pressed={isFullscreen}
-            onClick={toggleFullscreen}
-          >
-            {isFullscreen ? "Keluar layar penuh" : "Layar penuh"}
-          </button>
           <div className="flowchart-lightning-control">
             <span className="flowchart-control-label">Aktivitas petir?</span>
             <div className="flowchart-lightning-options" role="group" aria-label="Aktivitas petir">
@@ -565,6 +561,14 @@ export function AnalysisFlowchart({
             <span><i className="flow-legend-dot not-met" />Tidak terpenuhi</span>
             <span><i className="flow-legend-dot unknown" />Data belum cukup</span>
           </div>
+          <button
+            type="button"
+            className="button-subtle flowchart-fullscreen-button"
+            aria-pressed={isFullscreen}
+            onClick={toggleFullscreen}
+          >
+            {isFullscreen ? "Keluar layar penuh" : "Layar penuh"}
+          </button>
         </div>
       </header>
       {fullscreenError && (

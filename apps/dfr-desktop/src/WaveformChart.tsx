@@ -26,6 +26,14 @@ export type MarkerIndex = 0 | 1;
 
 const MARKER_COLORS = ["#1683c4", "#d17914"] as const;
 
+// Wheel/trackpad navigation. Chromium delivers a touchpad pinch as a ctrl+wheel event whose
+// deltaY maps to scale = exp(-deltaY / 100), so PINCH_ZOOM_RATE follows the fingers exactly.
+// A mouse notch (deltaY ≈ 100) at SCROLL_ZOOM_RATE zooms about 1.22×.
+const PINCH_ZOOM_RATE = 0.01;
+const SCROLL_ZOOM_RATE = 0.002;
+const MAX_ZOOM_STEP = 0.25; // cap on |log(factor)| per event, ≈ 1.28× at most
+const MIN_VISIBLE_SPAN_MS = 2;
+
 export function CombinedWaveformChart({
   waveforms,
   startEpoch,
@@ -52,8 +60,8 @@ export function CombinedWaveformChart({
           durationMarkers={durationMarkers}
           onDurationMarkerChange={onDurationMarkerChange}
           onBoundsChange={onBoundsChange}
-          showXAxis={index === 0 || index === waveforms.length - 1}
-          xAxisPosition={index === 0 ? "top" : "bottom"}
+          showXAxis={index === 0}
+          xAxisPosition="top"
         />
       ))}
     </div>
@@ -118,6 +126,79 @@ function WaveformPlot({
   useEffect(() => {
     chartRef.current?.draw();
   }, [durationMarkers]);
+
+  // Latest visible range, advanced synchronously by wheel events and flushed to the parent
+  // once per animation frame so a fast trackpad gesture re-renders the charts at most 60×/s.
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const onBoundsChangeRef = useRef(onBoundsChange);
+  onBoundsChangeRef.current = onBoundsChange;
+  const viewRef = useRef<[number, number]>(timeBounds ?? [0, duration]);
+  const wheelFrameRef = useRef<number | null>(null);
+  if (wheelFrameRef.current === null) {
+    viewRef.current = timeBounds ?? [0, duration];
+  }
+
+  useEffect(() => {
+    const element = chartBoxRef.current;
+    if (!element) return;
+
+    function handleWheel(event: WheelEvent) {
+      const chart = chartRef.current;
+      if (!chart || duration <= 0) return;
+      const { left, right } = chart.chartArea;
+      const width = right - left;
+      if (width <= 0) return;
+      event.preventDefault();
+
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? element!.clientHeight : 1;
+      const dx = event.deltaX * unit;
+      const dy = event.deltaY * unit;
+      const [min, max] = viewRef.current;
+      const span = max - min;
+      const horizontal = Math.abs(dx) > Math.abs(dy);
+
+      let next: [number, number];
+      if (horizontal || (event.shiftKey && !event.ctrlKey)) {
+        // Two-finger swipe left/right (or shift + wheel) pans through time.
+        const delta = horizontal ? dx : dy;
+        const start = Math.max(0, Math.min(duration - span, min + (delta / width) * span));
+        next = [start, start + span];
+      } else {
+        // Pinch (ctrl + wheel) or vertical scroll zooms around the pointer.
+        const rate = event.ctrlKey ? PINCH_ZOOM_RATE : SCROLL_ZOOM_RATE;
+        const step = Math.max(-MAX_ZOOM_STEP, Math.min(MAX_ZOOM_STEP, dy * rate));
+        const nextSpan = Math.max(MIN_VISIBLE_SPAN_MS, Math.min(duration, span * Math.exp(step)));
+        const rect = chart.canvas.getBoundingClientRect();
+        const pointer = Math.max(left, Math.min(right, event.clientX - rect.left));
+        const anchor = min + ((pointer - left) / width) * span;
+        const start = Math.max(
+          0,
+          Math.min(duration - nextSpan, anchor - (anchor - min) * (nextSpan / span)),
+        );
+        next = [start, start + nextSpan];
+      }
+
+      viewRef.current = next;
+      if (wheelFrameRef.current === null) {
+        wheelFrameRef.current = requestAnimationFrame(() => {
+          wheelFrameRef.current = null;
+          onBoundsChangeRef.current(viewRef.current);
+        });
+      }
+    }
+
+    // Native listener: React's onWheel is passive and cannot stop the page from scrolling.
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", handleWheel);
+      if (wheelFrameRef.current !== null) {
+        cancelAnimationFrame(wheelFrameRef.current);
+        wheelFrameRef.current = null;
+      }
+    };
+  }, [duration]);
 
   function pointerX(event: ReactPointerEvent<HTMLDivElement>) {
     const chart = chartRef.current;
@@ -208,7 +289,8 @@ function WaveformPlot({
     maintainAspectRatio: false,
     animation: false,
     normalized: true,
-    layout: { padding: { top: 12, bottom: 12 } },
+    // right: 3 matches the default x tick padding the labelled row reserves, so every row ends flush.
+    layout: { padding: { top: 4, bottom: 4, right: 3 } },
     interaction: { intersect: false, mode: "nearest", axis: "x" },
     plugins: {
       legend: { display: false },
@@ -232,14 +314,12 @@ function WaveformPlot({
             onBoundsChange([chart.scales.x.min, chart.scales.x.max]);
           },
         },
+        // Wheel and trackpad zoom are handled by the native wheel listener above.
         zoom: {
           mode: "x",
-          wheel: { enabled: true },
-          pinch: { enabled: true },
+          wheel: { enabled: false },
+          pinch: { enabled: false },
           drag: { enabled: false },
-          onZoomComplete: ({ chart }) => {
-            onBoundsChange([chart.scales.x.min, chart.scales.x.max]);
-          },
         },
       },
     },
@@ -248,11 +328,20 @@ function WaveformPlot({
         type: "linear",
         position: xAxisPosition,
         display: true,
-        min: timeBounds?.[0],
-        max: timeBounds?.[1],
+        // Pin the axis to the recording so the trace ends exactly at the right edge
+        // instead of at the next rounded tick.
+        bounds: "data",
+        min: timeBounds?.[0] ?? 0,
+        max: timeBounds?.[1] ?? duration,
         grid: { color: "rgba(148, 163, 184, 0.12)" },
         ticks: {
-          color: showXAxis ? "#8f9db0" : "rgba(0, 0, 0, 0)",
+          // Hidden tick labels must not reserve height, or middle rows lose plot space.
+          display: showXAxis,
+          // Keep the first/last labels inside the plot so they add no side padding;
+          // otherwise the labelled row ends narrower than the rows below it.
+          align: "inner",
+          maxRotation: 0,
+          color: "#8f9db0",
           maxTicksLimit: 12,
           callback: (value) => formatStationTime(startEpoch + Number(value) / 1000),
         },
@@ -285,6 +374,7 @@ function WaveformPlot({
         <span>{series.unit}</span>
       </div>
       <div
+        ref={chartBoxRef}
         className="waveform-chart"
         onPointerDownCapture={handlePointerDown}
         onPointerMove={handlePointerMove}
