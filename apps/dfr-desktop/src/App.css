@@ -392,14 +392,35 @@ select:focus-visible {
   background: var(--surface);
 }
 
+/* Page title row shared by the Grafik and Analisis tabs. */
+.page-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.page-title-row h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.page-title-row p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .waveform-page {
   width: 100%;
   max-width: none;
   height: calc(100dvh - var(--chrome-height));
   min-height: 0;
-  gap: 8px;
+  gap: 10px;
   overflow: hidden;
-  padding: 8px 12px;
+  padding: 10px 16px 12px;
 }
 
 /* Chart controls that live in the tab bar while the Grafik tab is open. */
@@ -525,7 +546,7 @@ select:focus-visible {
 .lightning-item {
   display: grid;
   min-width: 0;
-  grid-template-columns: 92px minmax(0, 1fr) auto;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   padding: 6px 2px;
@@ -715,8 +736,16 @@ select:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  font-size: 12px;
+  color: var(--text);
+  font-size: 13px;
   text-align: center;
+}
+
+.waveform-label strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
 }
 
 .waveform-label > span:last-child {
@@ -727,8 +756,8 @@ select:focus-visible {
 .waveform-color-dot {
   width: 7px;
   height: 7px;
+  flex: none;
   border-radius: 50%;
-  background: currentColor;
 }
 
 .waveform-chart {

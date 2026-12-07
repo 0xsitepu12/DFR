@@ -74,13 +74,22 @@ export function WaveformPage({
   }
 
   return (
-    <section className="page-content waveform-page">
+    <section className="page-content waveform-page" aria-labelledby="waveform-page-title">
+      <header className="page-title-row">
+        <h1 id="waveform-page-title">Grafik gelombang</h1>
+        <p>
+          {record.stationName} · feeder {feeder?.name ?? "—"} · trigger{" "}
+          {formatStationTime(record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz, true)}
+          {" "}· sumbu waktu dalam ms dari trigger
+        </p>
+      </header>
       <div className="waveform-analysis-layout">
         <div className="waveform-main">
           {waveforms.length ? (
             <CombinedWaveformChart
               waveforms={waveforms}
               startEpoch={record.startEpochSecondsLocal}
+              triggerMs={(record.triggerSampleIndex / record.sampleRateHz) * 1000}
               timeBounds={timeBounds}
               durationMarkers={durationMarkers}
               onDurationMarkerChange={onDurationMarkerChange}
@@ -150,7 +159,7 @@ export function WaveformToolbar({
         <span className="duration-marker-label marker-start">
           Awal · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[0] / 1000)}
         </span>
-        <strong>{((durationMarkers[1] - durationMarkers[0]) / 1000).toFixed(3)} s</strong>
+        <strong title="Selisih waktu antar penanda">Δt {formatNumber(durationMarkers[1] - durationMarkers[0], 1)} ms</strong>
         <span className="duration-marker-label marker-end">
           Akhir · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[1] / 1000)}
         </span>
@@ -197,7 +206,7 @@ function LightningIndicatorsPanel({
           className="lightning-item"
           title={`Puncak fundamental pada rentang penanda · ambang ${formatNumber(groundThreshold)} ${unit} (${formatNumber(settings.groundRatio * 100, 0)}% nominal)`}
         >
-          <dt>IN puncak</dt>
+          <dt>Puncak IN</dt>
           <dd>{criteria.neutral.peakAmps === null ? "—" : `${formatNumber(criteria.neutral.peakAmps)} ${unit}`}</dd>
           <MeasurementStatus criterion={criteria.neutral} />
         </div>
@@ -219,7 +228,7 @@ function LightningIndicatorsPanel({
         </div>
 
         <div className="lightning-item" title="Tegangan RMS rentang penanda ÷ RMS satu siklus sebelum penanda awal">
-          <dt>Tegangan pu</dt>
+          <dt>Tegangan (pu)</dt>
           <dd className="lightning-phases">
             {metrics && metrics.voltage.length > 0 ? metrics.voltage.map((channel) => (
               <span key={channel.name}>
@@ -377,8 +386,8 @@ function HarmonicSpectrumPanel({
                 <div className="harmonic-thd-list">
                   {group.channels.map((channel) => (
                     <div className="harmonic-thd" key={channel.name}>
-                      <span className="waveform-color-dot" style={{ color: channelColor(channel.name) }} />
-                      <span>{channel.name}</span>
+                      <span className="waveform-color-dot" style={{ background: channelColor(channel.name) }} />
+                      <span title={channel.name}>{channelPrefix(channel.name)}</span>
                       <strong>
                         {channel.thdPercent === null ? "—" : `${formatNumber(channel.thdPercent)}%`}
                       </strong>

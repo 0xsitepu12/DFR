@@ -49,7 +49,20 @@ export function formatStationTime(epochSeconds: number, withDate = false) {
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()} ${time}`;
 }
 
+/** "−100 ms", "0 ms", "+2,5 ms": time on the waveform axis, counted from the trigger. */
+export function formatMsFromTrigger(milliseconds: number, digits = 0) {
+  const factor = 10 ** digits;
+  const rounded = Math.round(milliseconds * factor) / factor;
+  if (rounded === 0) return "0 ms";
+  return `${rounded > 0 ? "+" : "−"}${formatNumber(Math.abs(rounded), digits)} ms`;
+}
+
+/** Compact axis value ("20k", "−1,5M"), with a true minus sign to match the time axis. */
 export function formatWaveformAxisValue(value: number) {
+  return compactAxisValue(value).replace("-", "−");
+}
+
+function compactAxisValue(value: number) {
   const magnitude = Math.abs(value);
   const compactUnits = [
     { threshold: 1e12, divisor: 1e12, suffix: "T" },

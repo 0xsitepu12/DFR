@@ -6,27 +6,6 @@
   font-size: 13px;
 }
 
-/* ---- Title ---- */
-.eng-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 14px;
-}
-
-.eng-title-row h1 {
-  margin: 0;
-  color: var(--text);
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.eng-title-row p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
 /* ---- Parameter bar ---- */
 .eng-controls {
   display: flex;

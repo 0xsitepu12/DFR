@@ -113,7 +113,7 @@ function TitleRow({ record, selectedFeederName }: AnalysisPageProps) {
   const triggerEpochSeconds =
     record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz;
   return (
-    <header className="eng-title-row">
+    <header className="page-title-row">
       <h1 id="eng-page-title">Analisis gangguan</h1>
       <p>
         {record.stationName} · feeder {selectedFeederName || "—"} · trigger{" "}
