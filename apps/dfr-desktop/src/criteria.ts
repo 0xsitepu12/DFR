@@ -1,0 +1,415 @@
+import { channelPrefix, formatNumber, formatQuantity } from "./formatters";
+import type { ChecklistMetrics } from "./types";
+
+/**
+ * The criteria of the asset flowchart ("Alur analisa DFR"), evaluated from the measurements.
+ * Every view (Grafik indicators, Analisis table, Alur analisis flowchart) reads these, so a
+ * criterion is decided in exactly one place.
+ */
+
+/** Manual confirmation of lightning activity at the time of the fault. */
+export type LightningActivity = "unset" | "yes" | "no";
+/** "unknown" when the recording cannot decide the criterion. */
+export type CriterionState = "yes" | "no" | "unknown";
+
+export const GROUND_IN_RANGE_PU = [0.6, 0.9] as const;
+export const GROUND_IN_MIN_DURATION_MS = 120;
+export const PHASE_VOLTAGE_RANGE_PU = [0.6, 0.9] as const;
+/** "Mendekati nol": phase current vs nominal, phase voltage vs pre-fault. */
+export const NEAR_ZERO_RATIO = 0.1;
+export const UNBALANCE_THRESHOLD_PERCENT = 10;
+export const LOADING_THRESHOLD_PERCENT = 80;
+export const HARMONIC_ORDER_THRESHOLD_PERCENT = 3;
+export const THD_THRESHOLD_PERCENT = 20;
+
+export interface CriteriaSettings {
+  changeThresholdPercent: number;
+  rippleThresholdPercent: number;
+  nominalCurrentAmps: number;
+  groundThresholdAmps: number;
+  sampleRateHz: number;
+  lineFrequencyHz: number;
+  lightningActivity: LightningActivity;
+  /** Backend one-cycle harmonic check on the faulted phase; null when it cannot be judged. */
+  animalCriteriaMet: boolean | null;
+}
+
+export interface Criterion {
+  label: string;
+  /** What was measured, ready to display. */
+  measured: string;
+  /** The condition it is compared with, ready to display. */
+  requirement: string;
+  state: CriterionState;
+}
+
+export interface GroundInRangeDuration {
+  /** Longest run of consecutive cycles with IN inside GROUND_IN_RANGE_PU, in ms. */
+  durationMs: number;
+  /** Longest run of consecutive cycles with IN peak at or above the detection threshold, in ms. */
+  presenceDurationMs: number;
+  /** Highest per-cycle IN fundamental RMS over the recording, in pu of nominal current. */
+  maximumPu: number | null;
+  hasData: boolean;
+}
+
+export interface Criteria {
+  change: Criterion & { changedChannels: number };
+  neutral: Criterion & { peakAmps: number | null };
+  lightning: Criterion;
+  ripple: Criterion;
+  groundDuration: Criterion & { duration: GroundInRangeDuration | null };
+  phaseVoltageSag: Criterion;
+  /** POHON: IN 0,6–0,9 pu long enough, and a phase voltage at 0,6–0,9 pu. */
+  groundRise: Criterion;
+  unbalance: Criterion & { maximumUnbalancePercent: number | null; lowCurrentPhases: string[] };
+  voltageNearZero: Criterion;
+  /** KONDUKTOR PUTUS: unbalance with a near-zero phase current, and a near-zero phase voltage. */
+  brokenConductor: Criterion;
+  harmonics: Criterion;
+  loading: Criterion & { loadPercentByPhase: number[] };
+}
+
+function stateOf(value: boolean | null): CriterionState {
+  if (value === null) return "unknown";
+  return value ? "yes" : "no";
+}
+
+/** Both conditions required: a "no" decides, otherwise any "unknown" leaves it open. */
+function bothStates(first: CriterionState, second: CriterionState): CriterionState {
+  if (first === "no" || second === "no") return "no";
+  if (first === "unknown" || second === "unknown") return "unknown";
+  return "yes";
+}
+
+function maximumOf(values: (number | null)[]) {
+  const present = values.filter((value): value is number => value !== null);
+  return present.length > 0 ? Math.max(...present) : null;
+}
+
+function cycleDurationMs(sampleRateHz: number, lineFrequencyHz: number) {
+  return (Math.round(sampleRateHz / lineFrequencyHz) / sampleRateHz) * 1000;
+}
+
+function longestRunMs(
+  values: (number | null)[],
+  matches: (value: number) => boolean,
+  cycleMs: number,
+) {
+  let currentRun = 0;
+  let longestRun = 0;
+  for (const value of values) {
+    if (value !== null && matches(value)) {
+      currentRun += 1;
+      longestRun = Math.max(longestRun, currentRun);
+    } else {
+      currentRun = 0;
+    }
+  }
+  return longestRun * cycleMs;
+}
+
+/**
+ * Scans the whole recording (not just the duration markers, which default to ±50 ms around
+ * the trigger: shorter than the 120 ms needed) per cycle for the longest stretch with IN
+ * inside 0,6–0,9 pu of nominal, and the longest stretch with IN present at all.
+ */
+export function groundInRangeDuration(
+  metrics: ChecklistMetrics,
+  settings: Pick<CriteriaSettings, "nominalCurrentAmps" | "groundThresholdAmps" | "sampleRateHz" | "lineFrequencyHz">,
+): GroundInRangeDuration {
+  const rmsByCycle = metrics.groundFundamentalRmsByCycleFullRecord;
+  const low = settings.nominalCurrentAmps * GROUND_IN_RANGE_PU[0];
+  const high = settings.nominalCurrentAmps * GROUND_IN_RANGE_PU[1];
+  const cycleMs = cycleDurationMs(settings.sampleRateHz, settings.lineFrequencyHz);
+  const maximumRms = maximumOf(rmsByCycle);
+
+  return {
+    durationMs: longestRunMs(rmsByCycle, (rms) => rms >= low && rms <= high, cycleMs),
+    presenceDurationMs: longestRunMs(
+      rmsByCycle,
+      (rms) => rms * Math.SQRT2 >= settings.groundThresholdAmps,
+      cycleMs,
+    ),
+    maximumPu:
+      maximumRms === null || settings.nominalCurrentAmps <= Number.EPSILON
+        ? null
+        : maximumRms / settings.nominalCurrentAmps,
+    hasData: maximumRms !== null,
+  };
+}
+
+/** Phase voltage during the event as a share of its pre-fault value; null without a baseline. */
+export function voltagePerUnit(channel: ChecklistMetrics["voltage"][number]) {
+  return channel.baselineRms > Number.EPSILON ? channel.eventRms / channel.baselineRms : null;
+}
+
+/** The most rippled cycle in which all three phases were measured, judged by its weakest phase. */
+function strongestSimultaneousRipple(metrics: ChecklistMetrics) {
+  const cycleCount = metrics.voltage.length > 0
+    ? Math.min(...metrics.voltage.map((channel) => channel.ripplePercentByCycle.length))
+    : 0;
+  let strongest: number | null = null;
+  for (let cycle = 0; cycle < cycleCount; cycle += 1) {
+    const values = metrics.voltage.map((channel) => channel.ripplePercentByCycle[cycle]);
+    if (!values.every((value): value is number => value !== null)) continue;
+    strongest = Math.max(strongest ?? -Infinity, Math.min(...values));
+  }
+  return strongest;
+}
+
+/** Per cycle: unbalance and phases at or below NEAR_ZERO_RATIO of nominal current. */
+function currentUnbalance(metrics: ChecklistMetrics, nominalCurrentAmps: number) {
+  const cycleCount = metrics.current.length > 0
+    ? Math.min(...metrics.current.map((channel) => channel.fundamentalRmsByCycle.length))
+    : 0;
+  let hasData = false;
+  let maximumUnbalancePercent = 0;
+  let detected = false;
+  let lowCurrentPhases: string[] = [];
+
+  for (let cycle = 0; cycle < cycleCount; cycle += 1) {
+    const values = metrics.current.map((channel) => channel.fundamentalRmsByCycle[cycle]);
+    if (!values.every((value): value is number => value !== null)) continue;
+    const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+    if (average <= Number.EPSILON) continue;
+
+    hasData = true;
+    const unbalancePercent =
+      (Math.max(...values.map((value) => Math.abs(value - average))) / average) * 100;
+    maximumUnbalancePercent = Math.max(maximumUnbalancePercent, unbalancePercent);
+    const lowPhases = metrics.current
+      .filter((_, index) => values[index] <= nominalCurrentAmps * NEAR_ZERO_RATIO)
+      .map((channel) => channel.name);
+    if (unbalancePercent >= UNBALANCE_THRESHOLD_PERCENT && lowPhases.length > 0) {
+      detected = true;
+      if (lowCurrentPhases.length === 0) lowCurrentPhases = lowPhases;
+    }
+  }
+
+  return { hasData, detected, maximumUnbalancePercent, lowCurrentPhases };
+}
+
+/** A phase whose current dropped near zero also has its voltage near zero. */
+function voltageNearZeroState(metrics: ChecklistMetrics, nominalCurrentAmps: number): CriterionState {
+  let hasCurrentData = false;
+  let hasLowCurrentPhase = false;
+  let hasComparableVoltage = false;
+
+  for (const [index, current] of metrics.current.entries()) {
+    const voltage = metrics.voltage[index];
+    if (!voltage) continue;
+    const cycleValues = current.fundamentalRmsByCycle.filter(
+      (value): value is number => value !== null,
+    );
+    if (cycleValues.length === 0) continue;
+    hasCurrentData = true;
+    if (!cycleValues.some((value) => value <= nominalCurrentAmps * NEAR_ZERO_RATIO)) continue;
+    hasLowCurrentPhase = true;
+    const perUnit = voltagePerUnit(voltage);
+    if (perUnit === null) continue;
+    hasComparableVoltage = true;
+    if (perUnit <= NEAR_ZERO_RATIO) return "yes";
+  }
+
+  return hasCurrentData && hasLowCurrentPhase && hasComparableVoltage ? "no" : "unknown";
+}
+
+function phaseList(metrics: ChecklistMetrics, values: (number | null)[], digits: number, suffix = "") {
+  return metrics.voltage
+    .map((channel, index) => `${channelPrefix(channel.name).slice(1)} ${formatNumber(values[index], digits)}${suffix}`)
+    .join(" · ");
+}
+
+/** Labels and conditions, independent of whether measurements have arrived. */
+function describeCriteria(settings: CriteriaSettings) {
+  const nearZeroPu = formatNumber(NEAR_ZERO_RATIO, 1);
+  const nearZeroPercent = NEAR_ZERO_RATIO * 100;
+  return {
+    change: ["Perubahan arus/tegangan", `|ΔRMS| ≥ ${formatNumber(settings.changeThresholdPercent, 1)}% pada salah satu kanal`],
+    neutral: ["Arus netral IN", `Puncak IN ≥ ${formatQuantity(settings.groundThresholdAmps, "A", 0)}`],
+    ripple: ["Ripple tiga fasa serentak", `Ketiga fasa ≥ ${formatNumber(settings.rippleThresholdPercent, 1)}% pada siklus yang sama`],
+    groundDuration: ["IN 0,6–0,9 pu berturut-turut", `≥ ${GROUND_IN_MIN_DURATION_MS} ms (dicari di seluruh rekaman)`],
+    phaseVoltageSag: ["Tegangan fasa 0,6–0,9 pu", "Salah satu fasa 0,6–0,9 pu"],
+    groundRise: ["IN dan tegangan 0,6–0,9 pu", `IN ≥ ${GROUND_IN_MIN_DURATION_MS} ms dan tegangan fasa 0,6–0,9 pu`],
+    unbalance: ["Ketidakseimbangan arus", `≥ ${UNBALANCE_THRESHOLD_PERCENT}% dengan satu fasa ≤ ${nearZeroPercent}% In`],
+    voltageNearZero: ["Tegangan fasa mendekati nol", `Fasa berarus ≈ 0 bertegangan ≤ ${nearZeroPu} pu`],
+    brokenConductor: ["Arus tidak seimbang dan tegangan ≈ 0", `Ketidakseimbangan ≥ ${UNBALANCE_THRESHOLD_PERCENT}%, fasa ≤ ${nearZeroPercent}% In, tegangan ≤ ${nearZeroPu} pu`],
+    loading: ["Beban pra-gangguan", `Salah satu fasa ≥ ${LOADING_THRESHOLD_PERCENT}% In`],
+  } satisfies Record<string, [string, string]>;
+}
+
+export function evaluateCriteria(
+  metrics: ChecklistMetrics | null,
+  settings: CriteriaSettings,
+): Criteria {
+  const text = describeCriteria(settings);
+  const describe = (key: keyof typeof text, measured: string, state: CriterionState): Criterion => ({
+    label: text[key][0],
+    requirement: text[key][1],
+    measured,
+    state,
+  });
+  const lightning: Criterion = {
+    label: "Aktivitas petir",
+    measured:
+      settings.lightningActivity === "yes"
+        ? "Ya"
+        : settings.lightningActivity === "no"
+          ? "Tidak"
+          : "Belum diisi",
+    requirement: "Input manual operator",
+    state: stateOf(
+      settings.lightningActivity === "unset" ? null : settings.lightningActivity === "yes",
+    ),
+  };
+  const harmonics: Criterion = {
+    label: "Harmonisa orde 2/4/6 dan THD",
+    measured:
+      settings.animalCriteriaMet === null
+        ? "Belum dapat dinilai"
+        : settings.animalCriteriaMet
+          ? "Terpenuhi pada fasa terganggu"
+          : "Tidak terpenuhi",
+    requirement: `Gangguan 1 fasa-tanah; H2/H4/H6 ≥ ${HARMONIC_ORDER_THRESHOLD_PERCENT}% dan THD ≥ ${THD_THRESHOLD_PERCENT}%`,
+    state: stateOf(settings.animalCriteriaMet),
+  };
+
+  if (!metrics) {
+    const pending = (key: keyof typeof text) => describe(key, "Menunggu pengukuran", "unknown");
+    return {
+      change: { ...pending("change"), changedChannels: 0 },
+      neutral: { ...pending("neutral"), peakAmps: null },
+      lightning,
+      ripple: pending("ripple"),
+      groundDuration: { ...pending("groundDuration"), duration: null },
+      phaseVoltageSag: pending("phaseVoltageSag"),
+      groundRise: pending("groundRise"),
+      unbalance: { ...pending("unbalance"), maximumUnbalancePercent: null, lowCurrentPhases: [] },
+      voltageNearZero: pending("voltageNearZero"),
+      brokenConductor: pending("brokenConductor"),
+      harmonics,
+      loading: { ...pending("loading"), loadPercentByPhase: [] },
+    };
+  }
+
+  const signalChannels = [...metrics.voltage, ...metrics.current];
+  const changedChannels = signalChannels.filter(
+    (channel) =>
+      channel.changePercent !== null &&
+      Math.abs(channel.changePercent) >= settings.changeThresholdPercent,
+  ).length;
+  const incompleteChange = signalChannels.some((channel) => channel.changePercent === null);
+
+  const peakAmps = maximumOf(metrics.groundFundamentalMagnitudeByCycle);
+
+  const strongestRipple = strongestSimultaneousRipple(metrics);
+
+  const duration = groundInRangeDuration(metrics, settings);
+  const voltagesPu = metrics.voltage.map(voltagePerUnit);
+  const comparableVoltages = voltagesPu.filter((value): value is number => value !== null);
+  const sagDetected = comparableVoltages.some(
+    (perUnit) => perUnit >= PHASE_VOLTAGE_RANGE_PU[0] && perUnit <= PHASE_VOLTAGE_RANGE_PU[1],
+  );
+  const phaseVoltageSag = describe(
+    "phaseVoltageSag",
+    phaseList(metrics, voltagesPu, 2, " pu"),
+    sagDetected
+      ? "yes"
+      : comparableVoltages.length === metrics.voltage.length && comparableVoltages.length > 0
+        ? "no"
+        : "unknown",
+  );
+  const groundDuration = {
+    ...describe(
+      "groundDuration",
+      duration.hasData
+        ? `${formatNumber(duration.durationMs, 0)} ms (IN maks ${formatNumber(duration.maximumPu, 2)} pu)`
+        : "—",
+      stateOf(duration.hasData ? duration.durationMs >= GROUND_IN_MIN_DURATION_MS : null),
+    ),
+    duration,
+  };
+
+  const unbalance = currentUnbalance(metrics, settings.nominalCurrentAmps);
+  const unbalanceCriterion = {
+    ...describe(
+      "unbalance",
+      unbalance.hasData
+        ? `${formatNumber(unbalance.maximumUnbalancePercent, 1)}% · ${
+          unbalance.lowCurrentPhases.length > 0
+            ? `${unbalance.lowCurrentPhases.map(channelPrefix).join(", ")} ≈ 0`
+            : "tidak ada fasa ≈ 0"
+        }`
+        : "—",
+      stateOf(unbalance.hasData ? unbalance.detected : null),
+    ),
+    maximumUnbalancePercent: unbalance.hasData ? unbalance.maximumUnbalancePercent : null,
+    lowCurrentPhases: unbalance.lowCurrentPhases,
+  };
+  const voltageNearZero = describe(
+    "voltageNearZero",
+    phaseList(metrics, voltagesPu, 2, " pu"),
+    voltageNearZeroState(metrics, settings.nominalCurrentAmps),
+  );
+
+  const loadPercentByPhase = metrics.current.map(
+    (channel) => (channel.baselineRms / settings.nominalCurrentAmps) * 100,
+  );
+
+  return {
+    change: {
+      ...describe(
+        "change",
+        `${changedChannels} dari ${signalChannels.length} kanal`,
+        changedChannels > 0 ? "yes" : incompleteChange ? "unknown" : "no",
+      ),
+      changedChannels,
+    },
+    neutral: {
+      ...describe(
+        "neutral",
+        `puncak ${formatQuantity(peakAmps, metrics.ground.unit)}`,
+        stateOf(peakAmps === null ? null : peakAmps >= settings.groundThresholdAmps),
+      ),
+      peakAmps,
+    },
+    lightning,
+    ripple: describe(
+      "ripple",
+      phaseList(metrics, metrics.voltage.map((channel) => channel.ripplePercent), 1, "%"),
+      strongestRipple === null
+        ? "unknown"
+        : strongestRipple >= settings.rippleThresholdPercent
+          ? "yes"
+          : "no",
+    ),
+    groundDuration,
+    phaseVoltageSag,
+    groundRise: describe(
+      "groundRise",
+      `${groundDuration.measured}; ${phaseVoltageSag.measured}`,
+      bothStates(groundDuration.state, phaseVoltageSag.state),
+    ),
+    unbalance: unbalanceCriterion,
+    voltageNearZero,
+    brokenConductor: describe(
+      "brokenConductor",
+      `${unbalanceCriterion.measured}; ${voltageNearZero.measured}`,
+      bothStates(unbalanceCriterion.state, voltageNearZero.state),
+    ),
+    harmonics,
+    loading: {
+      ...describe(
+        "loading",
+        phaseList(metrics, loadPercentByPhase, 0, "%"),
+        stateOf(
+          loadPercentByPhase.length === 0
+            ? null
+            : Math.max(...loadPercentByPhase) >= LOADING_THRESHOLD_PERCENT,
+        ),
+      ),
+      loadPercentByPhase,
+    },
+  };
+}

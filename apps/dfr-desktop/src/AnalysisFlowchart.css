@@ -27,15 +27,16 @@
 .analysis-flowchart-header h1 {
   margin: 0;
   color: var(--text);
-  font-size: 14px;
+  font-size: 16px;
   letter-spacing: -0.01em;
   white-space: nowrap;
+  font-weight: 600;
 }
 
 .analysis-flowchart-meta {
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -49,7 +50,7 @@
 
 .flowchart-fullscreen-button {
   min-height: 26px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .flowchart-lightning-control {
@@ -63,62 +64,14 @@
 .flowchart-control-label {
   padding: 0 4px;
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.flowchart-lightning-options {
-  display: flex;
-  gap: 3px;
-  padding: 2px;
-  border: 1px solid rgba(145, 161, 181, 0.12);
-  border-radius: 6px;
-  background: var(--surface-control);
-}
-
-.flowchart-lightning-options button {
-  min-height: 22px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 600;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.flowchart-lightning-options button:hover {
-  background: rgba(145, 161, 181, 0.1);
-  color: var(--text);
-}
-
-.flowchart-lightning-options button[aria-pressed="true"]:first-child {
-  border-color: rgba(57, 203, 139, 0.38);
-  background: rgba(57, 203, 139, 0.13);
-  color: #8de0bc;
-}
-
-.flowchart-lightning-options button[aria-pressed="true"]:nth-child(2) {
-  border-color: rgba(240, 100, 105, 0.38);
-  background: rgba(240, 100, 105, 0.12);
-  color: #ffaaaa;
-}
-
-.flowchart-lightning-options button[aria-pressed="true"]:nth-child(3) {
-  border-color: rgba(46, 175, 255, 0.32);
-  background: rgba(46, 175, 255, 0.11);
-  color: #9bd9ff;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .analysis-flowchart-panel {
   min-width: 0;
   overflow: hidden;
   padding: 10px;
-  background-image: radial-gradient(circle, rgba(145, 161, 181, 0.18) 0.8px, transparent 0.9px);
-  background-position: 9px 9px;
-  background-size: 18px 18px;
 }
 
 .analysis-flowchart-scroll {
@@ -165,13 +118,13 @@
 }
 
 .analysis-flow-node[data-state="met"] .analysis-flow-node-shape {
-  fill: rgba(57, 203, 139, 0.12);
+  fill: #eef9f2;
   stroke: var(--green);
   stroke-width: 1.8;
 }
 
 .analysis-flow-node[data-state="not-met"] .analysis-flow-node-shape {
-  fill: rgba(240, 100, 105, 0.12);
+  fill: #fdf0ef;
   stroke: var(--red);
 }
 
@@ -206,21 +159,21 @@
 .analysis-flow-node-likelihood {
   fill: var(--muted);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
 .analysis-flow-node[data-state="met"] .analysis-flow-node-likelihood {
-  fill: #8de0bc;
+  fill: var(--green);
 }
 
 .analysis-flow-node-likelihood-track {
-  fill: rgba(145, 161, 181, 0.14);
+  fill: var(--rule);
 }
 
 .analysis-flow-node-likelihood-bar {
-  fill: #64758a;
+  fill: #9aa0a8;
 }
 
 .analysis-flow-node[data-likely="true"] .analysis-flow-node-likelihood-bar {
@@ -264,29 +217,33 @@
 .analysis-flow-node-text {
   fill: var(--text);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   pointer-events: none;
+}
+
+.analysis-flow-node[data-outcome="true"] .analysis-flow-node-text {
+  font-weight: 600;
 }
 
 .analysis-flow-node-status {
   fill: var(--muted);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 500;
 }
 
 .analysis-flow-node-parameters {
   fill: var(--muted);
-  font-size: 9px;
-  font-weight: 500;
+  font-size: 10px;
+  font-weight: 400;
   pointer-events: none;
 }
 
 .analysis-flow-node[data-state="met"] .analysis-flow-node-status {
-  fill: #8de0bc;
+  fill: var(--green);
 }
 
 .analysis-flow-node[data-state="not-met"] .analysis-flow-node-status {
-  fill: #ffaaaa;
+  fill: var(--red);
 }
 
 .analysis-flow-node[data-outcome="true"][data-state="not-met"] .analysis-flow-node-status {
@@ -295,7 +252,7 @@
 
 .analysis-flow-branch path {
   fill: none;
-  stroke: #64758a;
+  stroke: #9aa0a8;
   stroke-width: 2.5;
   transition: stroke 160ms ease, stroke-width 160ms ease;
 }
@@ -308,22 +265,22 @@
 }
 
 .analysis-flow-branch:is([data-state="not-met"], [data-state="static"]) path {
-  stroke: #3d4c5f;
+  stroke: #d3d7dc;
 }
 
 .analysis-flow-branch[data-state="unknown"] path {
-  stroke: #64758a;
+  stroke: #9aa0a8;
   stroke-dasharray: 5 4;
 }
 
 .analysis-flow-branch-label {
   fill: var(--muted);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .analysis-flow-branch[data-state="met"] .analysis-flow-branch-label {
-  fill: #9bd9ff;
+  fill: var(--blue);
 }
 
 .analysis-flow-branch:is([data-state="not-met"], [data-state="static"]) .analysis-flow-branch-label {
@@ -332,28 +289,27 @@
 
 /* Legend, drawn inside the chart's bottom-right corner so it scales with it. */
 .analysis-flow-legend-box {
-  fill: rgba(12, 20, 33, 0.82);
-  stroke: rgba(145, 161, 181, 0.18);
+  fill: var(--surface);
+  stroke: var(--line);
   stroke-width: 1;
 }
 
 .analysis-flow-legend-title {
   fill: var(--dim);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .analysis-flow-legend-note {
   fill: var(--muted);
-  font-size: 9px;
-  font-weight: 600;
+  font-size: 10px;
+  font-weight: 500;
 }
 
 .analysis-flow-legend-text {
   fill: var(--muted);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .analysis-flow-legend .analysis-flow-node-shape {
@@ -378,9 +334,8 @@
 
 .analysis-flowchart-result strong {
   color: var(--dim);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .analysis-flowchart-likelihood {
@@ -405,7 +360,7 @@
 }
 
 .analysis-flowchart-result-note {
-  color: #e7bd83;
+  color: var(--amber);
 }
 
 .analysis-flowchart-page:fullscreen {
@@ -415,7 +370,7 @@
   gap: 10px;
   overflow: hidden;
   padding: 14px;
-  background: #0c1421;
+  background: var(--ground);
 }
 
 .analysis-flowchart-page:fullscreen .analysis-flowchart-header {
@@ -451,8 +406,8 @@
 .flowchart-fullscreen-error,
 .flowchart-data-error {
   margin: 0;
-  color: #ffaaaa;
-  font-size: 11px;
+  color: var(--red);
+  font-size: 12px;
 }
 
 @media (min-width: 1101px) and (min-height: 680px) {

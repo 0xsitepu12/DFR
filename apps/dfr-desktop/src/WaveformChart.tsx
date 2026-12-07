@@ -24,7 +24,7 @@ export type TimeBounds = [number, number] | null;
 export type DurationMarkers = [number, number];
 export type MarkerIndex = 0 | 1;
 
-const MARKER_COLORS = ["#1683c4", "#d17914"] as const;
+const MARKER_COLORS = ["#0284c7", "#d97706"] as const;
 
 // Wheel/trackpad navigation. Chromium delivers a touchpad pinch as a ctrl+wheel event whose
 // deltaY maps to scale = exp(-deltaY / 100), so PINCH_ZOOM_RATE follows the fingers exactly.
@@ -266,7 +266,7 @@ function WaveformPlot({
       {
         label: "Batas minimum",
         data: [{ x: 0, y: series.min_value }, { x: duration, y: series.min_value }],
-        borderColor: "#a9b5c5",
+        borderColor: "#c4c9cf",
         borderWidth: 1,
         borderDash: [4, 5],
         pointRadius: 0,
@@ -275,7 +275,7 @@ function WaveformPlot({
       {
         label: "Batas maksimum",
         data: [{ x: 0, y: series.max_value }, { x: duration, y: series.max_value }],
-        borderColor: "#a9b5c5",
+        borderColor: "#c4c9cf",
         borderWidth: 1,
         borderDash: [4, 5],
         pointRadius: 0,
@@ -333,7 +333,7 @@ function WaveformPlot({
         bounds: "data",
         min: timeBounds?.[0] ?? 0,
         max: timeBounds?.[1] ?? duration,
-        grid: { color: "rgba(148, 163, 184, 0.12)" },
+        grid: { color: "#e8ebef" },
         ticks: {
           // Hidden tick labels must not reserve height, or middle rows lose plot space.
           display: showXAxis,
@@ -341,22 +341,22 @@ function WaveformPlot({
           // otherwise the labelled row ends narrower than the rows below it.
           align: "inner",
           maxRotation: 0,
-          color: "#8f9db0",
+          color: "#6b7079",
           maxTicksLimit: 12,
           callback: (value) => formatStationTime(startEpoch + Number(value) / 1000),
         },
         title: { display: false },
       },
       y: {
-        grid: { color: "rgba(148, 163, 184, 0.12)" },
+        grid: { color: "#e8ebef" },
         grace: "8%",
         ticks: {
-          color: "#6f7f92",
+          color: "#6b7079",
           maxTicksLimit: 3,
           autoSkip: false,
           includeBounds: false,
           padding: 8,
-          font: { size: 9 },
+          font: { size: 11 },
           callback: (value) => formatWaveformAxisValue(Number(value)),
         },
         afterFit: (scale) => {

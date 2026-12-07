@@ -95,11 +95,8 @@ export interface ChannelRmsChange {
 
 export interface AnalysisSummary {
   faultType: string;
-  cause: string;
   animalCriteriaMet: boolean | null;
   severity: "normal" | "warning" | "danger";
-  phaseThresholdAmps: number;
-  groundThresholdAmps: number;
   location: LocationSummary | null;
   locationMessage: string | null;
 }

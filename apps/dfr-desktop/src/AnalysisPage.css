@@ -1,0 +1,473 @@
+/* Analisis tab: dense, table-first layout for protection engineers. */
+.page-content.eng-page {
+  max-width: none;
+  gap: 10px;
+  padding: 10px 16px 16px;
+  font-size: 13px;
+}
+
+/* ---- Title ---- */
+.eng-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.eng-title-row h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.eng-title-row p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---- Parameter bar ---- */
+.eng-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+
+.eng-control-row {
+  display: flex;
+  min-height: 38px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 5px 12px;
+}
+
+.eng-control-row + .eng-control-row {
+  border-top: 1px solid var(--line);
+}
+
+.eng-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.eng-field-label {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.eng-field input,
+.eng-field select {
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface-control);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.eng-field input {
+  width: 64px;
+  padding: 0 6px;
+  text-align: right;
+}
+
+.eng-field select {
+  max-width: 220px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.eng-field input.eng-sample-number {
+  width: 84px;
+}
+
+.eng-field-unit {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.eng-field-derived {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--blue-tint);
+  color: #075985;
+  font-size: 11px;
+}
+
+.eng-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+
+.eng-sample-slider {
+  min-width: 160px;
+  flex: 1 1 220px;
+  accent-color: var(--blue);
+}
+
+.eng-readout {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.eng-readout strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.eng-small-button {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.eng-warning {
+  color: var(--amber);
+}
+
+/* ---- Result strip ---- */
+.eng-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.eng-kpi {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--line-strong);
+}
+
+.eng-kpi.severity-normal {
+  border-left-color: var(--green);
+}
+
+.eng-kpi.severity-warning {
+  border-left-color: var(--amber);
+}
+
+.eng-kpi.severity-danger {
+  border-left-color: var(--red);
+}
+
+.eng-kpi-label {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.eng-kpi strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eng-kpi-sub {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eng-kpi-causes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.eng-kpi-causes b {
+  font-weight: 600;
+}
+
+.eng-kpi-causes [data-rank="0"] {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* ---- Sections and tables ---- */
+.eng-section {
+  min-width: 0;
+  padding: 0;
+}
+
+.eng-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.eng-section-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.eng-section > .eng-section-title {
+  padding: 8px 12px;
+}
+
+.eng-section-meta {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.eng-empty {
+  margin: 0;
+  padding: 12px;
+  color: var(--muted);
+}
+
+.eng-table-wrap {
+  overflow-x: auto;
+}
+
+.eng-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.eng-table th,
+.eng-table td {
+  height: 27px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.eng-table thead th {
+  position: sticky;
+  top: 0;
+  height: 30px;
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.eng-table td {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.eng-table tbody th {
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+}
+
+.eng-table thead th:first-child {
+  text-align: left;
+}
+
+.eng-table tbody tr:hover {
+  background: var(--blue-wash);
+}
+
+.eng-table td.flag {
+  background: var(--pill-warning-bg);
+  color: var(--pill-warning-ink);
+  font-weight: 600;
+}
+
+.eng-channel-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+/* ---- Decisions and causes ---- */
+.eng-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+
+.eng-decisions td,
+.eng-decisions th {
+  height: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.eng-decisions thead th {
+  white-space: nowrap;
+}
+
+.eng-decisions tbody th {
+  width: 24%;
+}
+
+.eng-decisions td {
+  font-size: 12px;
+}
+
+.eng-decisions td:nth-child(4),
+.eng-decisions th:nth-child(4) {
+  text-align: right;
+}
+
+.eng-decisions .eng-requirement {
+  color: var(--muted);
+}
+
+.eng-part-label {
+  color: var(--dim);
+  font-family: inherit;
+}
+
+.eng-decisions tr[data-state="static"] > * {
+  opacity: 0.6;
+}
+
+.eng-tag {
+  display: inline-block;
+  min-width: 64px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.eng-tag.yes {
+  border-color: #b7e4c7;
+  background: var(--pill-positive-bg);
+  color: var(--pill-positive-ink);
+}
+
+.eng-tag.no {
+  border-color: #f3c1bd;
+  background: var(--pill-negative-bg);
+  color: var(--pill-negative-ink);
+}
+
+.eng-tag.unknown {
+  border-color: #fde68a;
+  background: var(--pill-warning-bg);
+  color: var(--pill-warning-ink);
+}
+
+.eng-tag.skipped {
+  border-color: var(--line);
+  color: var(--dim);
+}
+
+.eng-causes {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 6px 12px 10px;
+  list-style: none;
+}
+
+.eng-causes li {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  color: var(--muted);
+}
+
+.eng-causes li[data-active] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.eng-cause-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--rule);
+}
+
+.eng-cause-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #9aa0a8;
+}
+
+.eng-causes li:first-child .eng-cause-bar i {
+  background: var(--text);
+}
+
+/* The flowchart's own result carries the screen's one data hue. */
+.eng-causes li[data-active] .eng-cause-bar i {
+  background: var(--blue);
+}
+
+.eng-cause-value {
+  text-align: right;
+}
+
+/* The method note closes the cause card, so it ends level with the decision table. */
+.eng-cause-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.eng-footnote {
+  margin: auto 0 0;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--rule);
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 1180px) {
+  .eng-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .eng-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 820px) {
+  .eng-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .eng-divider {
+    display: none;
+  }
+}

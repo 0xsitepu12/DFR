@@ -1,18 +1,44 @@
-import type { AnalysisSummary } from "./types";
-
+/** Phase colours after PUIL: R red, S yellow (darkened to read on white), T black, N blue. */
 const CHANNEL_COLORS: Record<string, string> = {
-  VR: "#dc4f4f",
-  VS: "#d7a62a",
-  VT: "#4b8ff0",
-  IR: "#dc4f4f",
-  IS: "#d7a62a",
-  IT: "#4b8ff0",
-  IN: "#a77bf3",
+  VR: "#d32f2f",
+  VS: "#b88400",
+  VT: "#24292f",
+  IR: "#d32f2f",
+  IS: "#b88400",
+  IT: "#24292f",
+  IN: "#1e40af",
 };
 
-export function channelColor(name: string) {
-  const prefix = name.split(" ")[0].toUpperCase();
-  return CHANNEL_COLORS[prefix] ?? "#2eafff";
+/** "VR SIGLI" → "VR": the signal part of a channel name, without the feeder. */
+export function channelPrefix(channelName: string) {
+  return channelName.trim().split(/\s+/)[0] ?? channelName;
+}
+
+/** "VR SIGLI" / "IR SIGLI" → "R": the phase letter alone. */
+export function phaseLetter(channelName: string) {
+  return channelPrefix(channelName).replace(/^[IV]/, "") || channelName;
+}
+
+export function channelColor(channelName: string) {
+  return CHANNEL_COLORS[channelPrefix(channelName).toUpperCase()] ?? "#0284c7";
+}
+
+/** Indonesian number formatting; "—" when there is no finite value. */
+export function formatNumber(value: number | null | undefined, maximumFractionDigits = 2) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("id-ID", { maximumFractionDigits });
+}
+
+/** A measured quantity with its unit; volts above 1 kV are shown in kV. */
+export function formatQuantity(value: number | null | undefined, unit: string, digits = 2) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (unit === "V" && Math.abs(value) >= 1000) return `${formatNumber(value / 1000, digits)} kV`;
+  return `${formatNumber(value, digits)} ${unit}`;
+}
+
+export function formatSigned(value: number | null | undefined, digits = 1) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return `${value > 0 ? "+" : ""}${formatNumber(value, digits)}`;
 }
 
 export function formatStationTime(epochSeconds: number, withDate = false) {
@@ -33,12 +59,7 @@ export function formatWaveformAxisValue(value: number) {
   ];
   const compactUnit = compactUnits.find(({ threshold }) => magnitude >= threshold);
   if (compactUnit) {
-    const scaled = value / compactUnit.divisor;
-    return `${scaled.toLocaleString("id-ID", { maximumFractionDigits: 1 })}${compactUnit.suffix}`;
+    return `${formatNumber(value / compactUnit.divisor, 1)}${compactUnit.suffix}`;
   }
-  return value.toLocaleString("id-ID", { maximumFractionDigits: 2 });
-}
-
-export function faultClass(severity: AnalysisSummary["severity"]) {
-  return `severity severity-${severity}`;
+  return formatNumber(value, 2);
 }

@@ -8,27 +8,46 @@ estimasi awal jenis & lokasi gangguan.
 
 ```
 DFR/
-├── Cargo.toml              # workspace root
+├── Cargo.toml                  # workspace root (hanya dfr-core)
 ├── apps/
-│   └── dfr-desktop/        # UI desktop utama: Tauri + React + TypeScript
+│   └── dfr-desktop/            # aplikasi desktop: Tauri 2 + React 19 + TypeScript
+│       ├── src/                # frontend
+│       │   ├── App.tsx                 # state aplikasi, pemanggilan command, tab
+│       │   ├── useInvoke.ts            # hook pemanggil command Tauri (debounce, buang balasan usang)
+│       │   ├── settings.ts             # parameter analisis + batas input
+│       │   ├── criteria.ts             # kriteria flowchart dari hasil ukur (satu sumber untuk semua tab)
+│       │   ├── faultTree.ts            # jalur flowchart → penyebab
+│       │   ├── causeLikelihood.ts      # persentase kemungkinan tiap penyebab
+│       │   ├── WaveformPage.tsx        # tab Grafik
+│       │   ├── AnalysisPage.tsx        # tab Analisis (tabel mode engineer)
+│       │   ├── AnalysisFlowchart.tsx   # tab Alur analisis (diagram)
+│       │   └── formatters.ts, types.ts, NumberInput.tsx, LightningToggle.tsx, WaveformChart.tsx
+│       └── src-tauri/src/      # backend
+│           ├── lib.rs                  # command Tauri + validasi bersama
+│           └── measurements.rs         # RMS, ripple, harmonisa, kriteria hewan
 └── crates/
-    ├── dfr-core/           # library murni: parsing format + analisis, tanpa dependensi GUI
-    │   ├── src/
-    │   │   ├── model.rs            # domain model: Recording, AnalogChannel, DigitalChannel
-    │   │   ├── format/
-    │   │   │   ├── mod.rs          # FormatError
-    │   │   │   └── carrick.rs      # parser format "Carrick / iQ-Plus" (.cdf.zip)
-    │   │   └── analysis/
-    │   │       ├── phasor.rs       # estimasi phasor fundamental (DFT satu-siklus)
-    │   │       ├── classify.rs     # klasifikasi jenis gangguan dari arus
-    │   │       └── locate.rs       # estimasi lokasi gangguan (metode reaktansi)
-    │   └── tests/
-    │       ├── fixtures/sample.zip # contoh rekaman DFR asli (gitignored, lokal saja — lihat catatan di bawah)
-    │       └── parse_carrick.rs
+    └── dfr-core/               # library murni: parsing format + analisis, tanpa dependensi GUI
+        ├── src/
+        │   ├── model.rs                # domain model: Recording, AnalogChannel, DigitalChannel
+        │   ├── feeder.rs               # pengelompokan channel per feeder ("VR <FEEDER>", ...)
+        │   ├── format/
+        │   │   ├── mod.rs              # FormatError
+        │   │   └── carrick.rs          # parser format "Carrick / iQ-Plus" (.cdf.zip)
+        │   └── analysis/
+        │       ├── phasor.rs           # estimasi phasor fundamental (DFT satu-siklus)
+        │       ├── classify.rs         # klasifikasi jenis gangguan dari arus
+        │       └── locate.rs           # estimasi lokasi gangguan (metode reaktansi)
+        └── tests/
+            ├── fixtures/sample.zip     # contoh rekaman DFR asli (gitignored, lokal saja — lihat catatan di bawah)
+            └── parse_carrick.rs
 ```
 
 `dfr-core` sengaja dipisah dari GUI: semua logika parsing dan analisis bisa diuji dan
 dipakai ulang (misal untuk CLI atau batch processing) tanpa menyeret dependensi GUI apa pun.
+
+Di frontend, aturan analisis hanya ada di `criteria.ts` dan `faultTree.ts`. Ketiga tab membaca
+hasil yang sama dari `App.tsx`, jadi satu kriteria tidak pernah dihitung dua kali dengan cara
+berbeda. Komponen tampilan tidak memanggil backend sendiri.
 
 ## Menjalankan aplikasi desktop (Tauri + React)
 
@@ -38,17 +57,31 @@ npm install
 npm run tauri dev
 ```
 
-Build pertama kali mengunduh dependency Rust dan frontend. Aplikasi menggunakan
-Tauri + React + TypeScript; `dfr-core` menangani parsing dan analisis di Rust.
+Build pertama kali mengunduh dependency Rust dan frontend. Paket Tauri berada di
+`apps/dfr-desktop/` dan sengaja dikecualikan dari root Cargo workspace.
 
-Tauri di Windows membutuhkan Microsoft C++ Build Tools, WebView2 Runtime, Rust MSVC, dan
-Node.js/npm. Paket Tauri berada di `apps/dfr-desktop/` dan sengaja dikecualikan dari root
-Cargo workspace.
+Jika repo berada di folder yang disinkronkan (OneDrive, Dropbox), arahkan folder build Rust ke
+luar folder itu. Sinkronisasi bisa mengunci file hasil build dan membuat build gagal atau
+lambat:
+
+```powershell
+$env:CARGO_TARGET_DIR = "D:\cargo-target\dfr-desktop"
+```
 
 ### Menjalankan test
 
 ```powershell
+# library parsing + analisis
 cargo test -p dfr-core
+
+# backend aplikasi
+Set-Location apps\dfr-desktop\src-tauri
+cargo test --lib
+cargo clippy --all-targets
+
+# frontend (cek tipe)
+Set-Location ..
+npx tsc --noEmit
 ```
 
 Test `parse_carrick.rs` memverifikasi parser terhadap satu file DFR asli. File itu berisi
@@ -65,6 +98,7 @@ C++ Build Tools tidak bisa dihindari untuk menjalankan `apps/dfr-desktop`.
 
 - Rust: diinstal via [rustup](https://rustup.rs), target `x86_64-pc-windows-msvc`
 - Visual Studio C++ Build Tools (workload "Desktop development with C++")
+- WebView2 Runtime (sudah terpasang di Windows 11)
 - Node.js/npm untuk sisi frontend (`apps/dfr-desktop`)
 - Editor yang disarankan: VS Code + ekstensi [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) dan [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
 
@@ -102,24 +136,45 @@ variasi skema yang belum tercakup.
   32-bit) belum terverifikasi dengan kejadian trip nyata; perlu divalidasi lagi jika akan
   dipakai untuk menentukan urutan kerja relai/CB secara presisi.
 
-## Referensi alur analisis DFR
+## Tab aplikasi
+
+| Tab | Isi |
+| --- | --- |
+| **Grafik** | Waveform tegangan, arus, dan IN per feeder dengan dua penanda rentang kejadian. Di sampingnya ada indikator petir (IN, durasi IN, ripple) dan spektrum harmonisa orde 2–10 + THD. |
+| **Analisis** | Halaman padat untuk engineer. Baris atas berisi parameter: feeder, panjang saluran, X1, In, rasio pickup fasa/tanah, ambang perubahan dan ripple, input petir, serta titik sampel. Di bawahnya: ringkasan klasifikasi, lokasi, penyebab, dan kemungkinan; tabel per kanal (RMS pra/kejadian, Δ, Kej/Pra, ripple, THD, H2/H4/H6, sel melewati ambang disorot); tabel keputusan flowchart (terukur, syarat, P(Ya), hasil); dan peringkat penyebab. |
+| **Alur analisis** | Diagram flowchart penyebab gangguan, dengan jalur aktif, nilai ukur di tiap kotak, dan persentase tiap penyebab. |
+
+Parameter, input petir, dan rentang penanda dipakai bersama oleh ketiga tab.
+
+## Alur analisis penyebab gangguan
 
 ![Flow chart analisa DFR](assets/analysis/flow-chart-analisa-dfr.png)
 
-Diagram ini menjadi referensi domain untuk pengembangan analisis penyebab gangguan: petir,
-kontak pohon/hewan, USF, flying object, dan sagging konduktor. Diagram ini hanya disimpan
-sebagai dokumentasi; antarmuka menampilkan checklist dalam bentuk tabel ringkas. Kriteria
-referensi mencakup aktivitas `IN`/ripple tiga fasa, kenaikan `IN` selama minimal 120 ms dengan
-arus tanah 0,6–0,9 pu, harmonik orde 2/4/6 dan THD, serta pembebanan pra-gangguan minimal 80%.
+Diagram di atas adalah referensi domain. Aplikasi mengevaluasinya sebagai berikut
+(Pra = satu siklus sebelum penanda awal; Kejadian = rentang di antara kedua penanda):
 
-Tab Data Pengukuran menampilkan RMS arus/tegangan sebelum dan selama rentang kejadian, nilai
-perubahannya, IN, ripple tegangan tiga fasa, beban pra-gangguan, durasi IN 0,6–0,9 pu, dan
-unbalance/arus fasa rendah. Tab Grafik menampilkan spektrum batang harmonisa orde 2–10 dan THD
-berdasarkan orde yang ditampilkan untuk tiap fasa tegangan atau arus pada rentang penanda terpilih.
-Aktivitas petir tetap diisi manual; klasifikasi harmonisa orde 2/4/6 dan THD masih memerlukan
-pemeriksaan manual.
-Ambang awal yang dipakai adalah 10% untuk perubahan/ripple dan unbalance, 10% arus nominal
-untuk mendefinisikan arus fasa rendah, serta arus nominal sebagai basis pu.
+| Kotak | Syarat "Ya" (nilai awal) |
+| --- | --- |
+| Ada perubahan arus & tegangan? | \|ΔRMS\| ≥ 10% pada salah satu kanal |
+| Terdapat IN? | Puncak IN fundamental ≥ rasio tanah × In |
+| Aktivitas petir? | Input manual "Ya" |
+| Ripple 3 fasa? | Ketiga fasa tegangan ≥ 10% pada siklus yang sama |
+| IN & tegangan 0,6–0,9 pu? | IN 0,6–0,9 pu In selama ≥ 120 ms (dicari di seluruh rekaman) **dan** salah satu tegangan fasa 0,6–0,9 pu pra |
+| Unbalance & tegangan ≈ 0? | Unbalance arus ≥ 10% dengan fasa ≤ 10% In, **dan** fasa itu bertegangan ≤ 0,1 pu |
+| Harmonik 2/4/6 & THD? | Gangguan 1 fasa-tanah, H2/H4/H6 ≥ 3% dan THD ≥ 20% pada arus fasa terganggu (dihitung otomatis di backend) |
+| Beban ≥ 80% pra-gangguan? | Salah satu arus fasa pra ≥ 80% In |
+
+Jalur: tanpa perubahan → **NSF**. Ada IN → petir **atau** ripple → **PETIR**; jika keduanya tidak,
+lanjut berurutan ke **POHON**, **KONDUKTOR PUTUS**, **HEWAN**, lalu **USF**. Tanpa IN → beban
+≥ 80% → **SAGGING KONDUKTOR**, selain itu **FLYING OBJECT**.
+
+### Persentase kemungkinan
+
+Setiap kotak keputusan juga diberi peluang "Ya" (0–100%) dari seberapa jauh nilai ukurnya dari
+ambang: tepat di ambang 50%, jauh melewati mendekati 100%. Persentase tiap penyebab adalah
+hasil kali peluang di sepanjang jalurnya, sehingga semua penyebab berjumlah 100% dan, untuk
+pengukuran yang jelas, penyebab terbesar sama dengan hasil flowchart. Angka ini skor keyakinan
+berbasis aturan, bukan statistik.
 
 Hasil otomatis ini merupakan indikasi awal, bukan diagnosis proteksi. Rentang pengukuran,
 ambang, basis pu, harmonik, dan arti setiap cabang perlu divalidasi terhadap rekaman DFR/LDS

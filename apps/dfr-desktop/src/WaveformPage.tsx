@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useMemo, useState } from "react";
 import type { ChartData, ChartOptions } from "chart.js";
 import { Bar } from "react-chartjs-2";
 import {
   GROUND_IN_MIN_DURATION_MS,
   GROUND_IN_RANGE_PU,
-  groundInRangeDuration,
-  type ChecklistMeasurementRow,
+  voltagePerUnit,
+  type Criteria,
+  type Criterion,
   type LightningActivity,
-} from "./checklist";
-import { channelColor, formatStationTime } from "./formatters";
+} from "./criteria";
+import { channelColor, channelPrefix, formatNumber, formatStationTime } from "./formatters";
+import { LightningToggle } from "./LightningToggle";
+import { groundThresholdAmps, type AnalysisSettings } from "./settings";
 import {
   CombinedWaveformChart,
   type DurationMarkers,
@@ -26,38 +28,38 @@ import type {
 
 export function WaveformPage({
   record,
-  metrics,
-  metricsError,
-  measurementRows,
-  lightningActivity,
-  onLightningActivityChange,
-  nominalCurrentAmps,
-  groundThresholdAmps,
-  rippleThresholdPercent,
   feeder,
   waveforms,
+  metrics,
+  metricsError,
+  harmonics,
+  harmonicsError,
+  criteria,
+  settings,
+  lightningActivity,
+  onLightningActivityChange,
   timeBounds,
   durationMarkers,
   onDurationMarkerChange,
   onBoundsChange,
-  onSelectAnalysis,
+  onOpenAnalysis,
 }: {
   record: RecordSummary;
-  metrics: ChecklistMetrics | null;
-  metricsError: string;
-  measurementRows: ChecklistMeasurementRow[];
-  lightningActivity: LightningActivity;
-  onLightningActivityChange: (value: LightningActivity) => void;
-  nominalCurrentAmps: number;
-  groundThresholdAmps: number;
-  rippleThresholdPercent: number;
   feeder: FeederSummary | null;
   waveforms: WaveSeries[];
+  metrics: ChecklistMetrics | null;
+  metricsError: string;
+  harmonics: HarmonicSpectrum | null;
+  harmonicsError: string;
+  criteria: Criteria;
+  settings: AnalysisSettings;
+  lightningActivity: LightningActivity;
+  onLightningActivityChange: (value: LightningActivity) => void;
   timeBounds: TimeBounds;
   durationMarkers: DurationMarkers;
   onDurationMarkerChange: (index: MarkerIndex, value: number) => void;
   onBoundsChange: (bounds: [number, number]) => void;
-  onSelectAnalysis: () => void;
+  onOpenAnalysis: () => void;
 }) {
   if (!feeder) {
     return (
@@ -65,7 +67,7 @@ export function WaveformPage({
         <div className="panel empty-inline">
           <h2>Waveform belum tersedia</h2>
           <p>Rekaman harus memiliki channel analog lengkap untuk satu feeder.</p>
-          <button className="button-subtle" onClick={onSelectAnalysis}>Kembali ke analisis</button>
+          <button className="button-subtle" onClick={onOpenAnalysis}>Lihat detail di tab Analisis</button>
         </div>
       </section>
     );
@@ -85,27 +87,19 @@ export function WaveformPage({
               onBoundsChange={onBoundsChange}
             />
           ) : (
-            <div className="panel loading-wave">Memuat waveform feeder...</div>
+            <div className="panel loading-wave">Memuat waveform feeder…</div>
           )}
         </div>
         <div className="waveform-side-panels">
           <LightningIndicatorsPanel
             metrics={metrics}
             error={metricsError}
-            rows={measurementRows}
+            criteria={criteria}
+            settings={settings}
             lightningActivity={lightningActivity}
             onLightningActivityChange={onLightningActivityChange}
-            nominalCurrentAmps={nominalCurrentAmps}
-            groundThresholdAmps={groundThresholdAmps}
-            rippleThresholdPercent={rippleThresholdPercent}
-            sampleRateHz={record.sampleRateHz}
-            lineFrequencyHz={record.lineFrequencyHz}
           />
-          <HarmonicSpectrumPanel
-            record={record}
-            feeder={feeder}
-            durationMarkers={durationMarkers}
-          />
+          <HarmonicSpectrumPanel spectrum={harmonics} error={harmonicsError} />
         </div>
       </div>
     </section>
@@ -163,7 +157,7 @@ export function WaveformToolbar({
       </div>
       <button className="button-subtle tabbar-button" onClick={() => onZoom(0.8)} aria-label="Zoom in">Zoom +</button>
       <button className="button-subtle tabbar-button" onClick={() => onZoom(1.25)} aria-label="Zoom out">Zoom −</button>
-      <button className="button-subtle tabbar-button" onClick={onResetZoom}>Reset</button>
+      <button className="button-subtle tabbar-button" onClick={onResetZoom}>Reset zoom</button>
     </div>
   );
 }
@@ -171,78 +165,29 @@ export function WaveformToolbar({
 function LightningIndicatorsPanel({
   metrics,
   error,
-  rows,
+  criteria,
+  settings,
   lightningActivity,
   onLightningActivityChange,
-  nominalCurrentAmps,
-  groundThresholdAmps,
-  rippleThresholdPercent,
-  sampleRateHz,
-  lineFrequencyHz,
 }: {
   metrics: ChecklistMetrics | null;
   error: string;
-  rows: ChecklistMeasurementRow[];
+  criteria: Criteria;
+  settings: AnalysisSettings;
   lightningActivity: LightningActivity;
   onLightningActivityChange: (value: LightningActivity) => void;
-  nominalCurrentAmps: number;
-  groundThresholdAmps: number;
-  rippleThresholdPercent: number;
-  sampleRateHz: number;
-  lineFrequencyHz: number;
 }) {
-  const rowsByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
-  const maximumGroundMagnitude = metrics?.groundFundamentalMagnitudeByCycle.reduce<number | null>(
-    (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
-    null,
-  ) ?? null;
-  const maximumGroundRms = metrics?.groundFundamentalRmsByCycle.reduce<number | null>(
-    (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
-    null,
-  ) ?? null;
-  const maximumGroundPu =
-    maximumGroundRms === null || nominalCurrentAmps <= Number.EPSILON
-      ? null
-      : maximumGroundRms / nominalCurrentAmps;
-  const groundDuration = metrics
-    ? groundInRangeDuration(
-      metrics,
-      nominalCurrentAmps,
-      groundThresholdAmps,
-      sampleRateHz,
-      lineFrequencyHz,
-    )
-    : null;
-
+  const groundThreshold = groundThresholdAmps(settings);
+  const duration = criteria.groundDuration.duration;
   const unit = metrics?.ground.unit ?? "A";
-  const formatNumber = (value: number, digits = 2) =>
-    value.toLocaleString("id-ID", { maximumFractionDigits: digits });
-  const shortName = (name: string) => name.trim().split(/\s+/)[0];
-  const rippleRow = rowsByKey.get("ripple-three-phase");
 
   return (
     <section className="panel lightning-panel" aria-label="Indikator petir">
       <header className="lightning-header">
-        <h2 title="Nilai IN, tegangan dan ripple diukur pada rentang marker; durasi IN dihitung dari seluruh rekaman.">
+        <h2 title="IN, tegangan, dan ripple diukur pada rentang penanda; durasi IN dihitung dari seluruh rekaman.">
           Indikator petir
         </h2>
-        <div className="flowchart-lightning-options" role="group" aria-label="Aktivitas petir?">
-          {([
-            ["yes", "Ya"],
-            ["no", "Tidak"],
-            ["unset", "—"],
-          ] as const).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              title={value === "unset" ? "Belum diisi" : `Aktivitas petir: ${label}`}
-              aria-pressed={lightningActivity === value}
-              onClick={() => onLightningActivityChange(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <LightningToggle value={lightningActivity} onChange={onLightningActivityChange} />
       </header>
 
       {error && <p className="lightning-panel-message" role="status">{error}</p>}
@@ -250,127 +195,92 @@ function LightningIndicatorsPanel({
       <dl className="lightning-list">
         <div
           className="lightning-item"
-          title={`Puncak fundamental pada rentang marker · maks ${maximumGroundPu === null ? "—" : formatNumber(maximumGroundPu)} pu RMS · ambang ${formatNumber(groundThresholdAmps)} ${unit} (${formatNumber(groundThresholdAmps / nominalCurrentAmps * 100, 0)}% nominal)`}
+          title={`Puncak fundamental pada rentang penanda · ambang ${formatNumber(groundThreshold)} ${unit} (${formatNumber(settings.groundRatio * 100, 0)}% nominal)`}
         >
           <dt>IN puncak</dt>
-          <dd>{maximumGroundMagnitude === null ? "—" : `${formatNumber(maximumGroundMagnitude)} ${unit}`}</dd>
-          <MeasurementStatus row={rowsByKey.get("neutral-current")} />
+          <dd>{criteria.neutral.peakAmps === null ? "—" : `${formatNumber(criteria.neutral.peakAmps)} ${unit}`}</dd>
+          <MeasurementStatus criterion={criteria.neutral} />
         </div>
         <div
           className="lightning-item lightning-subitem"
           title="Siklus berturut-turut terpanjang di seluruh rekaman dengan puncak IN ≥ ambang"
         >
-          <dt>Durasi ≥ {formatNumber(groundThresholdAmps, 0)} {unit}</dt>
-          <dd>{groundDuration?.hasData ? `${formatNumber(groundDuration.presenceDurationMs, 0)} ms` : "—"}</dd>
+          <dt>Durasi ≥ {formatNumber(groundThreshold, 0)} {unit}</dt>
+          <dd>{duration?.hasData ? `${formatNumber(duration.presenceDurationMs, 0)} ms` : "—"}</dd>
           <span />
         </div>
         <div
           className="lightning-item lightning-subitem"
-          title={`Siklus berturut-turut terpanjang di seluruh rekaman dengan IN ${GROUND_IN_RANGE_PU[0]}–${GROUND_IN_RANGE_PU[1]} pu nominal · syarat ≥${GROUND_IN_MIN_DURATION_MS} ms · IN maks ${groundDuration?.maximumPu == null ? "—" : formatNumber(groundDuration.maximumPu)} pu RMS`}
+          title={`Siklus berturut-turut terpanjang di seluruh rekaman dengan IN ${GROUND_IN_RANGE_PU[0]}–${GROUND_IN_RANGE_PU[1]} pu nominal · syarat ≥${GROUND_IN_MIN_DURATION_MS} ms · IN maks ${formatNumber(duration?.maximumPu)} pu RMS`}
         >
           <dt>Durasi {formatNumber(GROUND_IN_RANGE_PU[0], 1)}–{formatNumber(GROUND_IN_RANGE_PU[1], 1)} pu</dt>
-          <dd>{groundDuration?.hasData ? `${formatNumber(groundDuration.durationMs, 0)} ms` : "—"}</dd>
-          <MeasurementStatus row={rowsByKey.get("ground-duration")} />
+          <dd>{duration?.hasData ? `${formatNumber(duration.durationMs, 0)} ms` : "—"}</dd>
+          <MeasurementStatus criterion={criteria.groundDuration} />
         </div>
 
-        <div className="lightning-item" title="Tegangan RMS rentang marker ÷ RMS satu siklus sebelum marker awal">
+        <div className="lightning-item" title="Tegangan RMS rentang penanda ÷ RMS satu siklus sebelum penanda awal">
           <dt>Tegangan pu</dt>
           <dd className="lightning-phases">
-            {metrics && metrics.voltage.length > 0 ? metrics.voltage.map((channel) => {
-              const perUnit = channel.baselineRms > Number.EPSILON
-                ? channel.eventRms / channel.baselineRms
-                : null;
-              return (
-                <span key={channel.name}>
-                  <i style={{ color: channelColor(channel.name) }}>{shortName(channel.name)}</i>
-                  {perUnit === null ? "—" : formatNumber(perUnit)}
-                </span>
-              );
-            }) : "—"}
+            {metrics && metrics.voltage.length > 0 ? metrics.voltage.map((channel) => (
+              <span key={channel.name}>
+                <i style={{ color: channelColor(channel.name) }}>{channelPrefix(channel.name)}</i>
+                {formatNumber(voltagePerUnit(channel))}
+              </span>
+            )) : "—"}
           </dd>
           <span />
         </div>
 
         <div
           className="lightning-item"
-          title={`Residu ÷ fundamental per fasa · ambang ${rippleThresholdPercent}% · ✓ bila ketiga fasa melewati ambang pada siklus yang sama`}
+          title={`Residu ÷ fundamental per fasa · ambang ${settings.rippleThresholdPercent}% · status Ya bila ketiga fasa melewati ambang pada siklus yang sama`}
         >
-          <dt>Ripple ≥{rippleThresholdPercent}%</dt>
+          <dt>Ripple ≥{settings.rippleThresholdPercent}%</dt>
           <dd className="lightning-phases">
             {metrics && metrics.voltage.length > 0 ? metrics.voltage.map((channel) => (
               <span
                 key={channel.name}
-                className={rowsByKey.get(`ripple-${channel.name}`)?.state === "yes" ? "over" : ""}
+                className={channel.ripplePercent !== null && channel.ripplePercent >= settings.rippleThresholdPercent ? "over" : ""}
               >
-                <i style={{ color: channelColor(channel.name) }}>{shortName(channel.name)}</i>
+                <i style={{ color: channelColor(channel.name) }}>{channelPrefix(channel.name)}</i>
                 {channel.ripplePercent === null ? "—" : `${formatNumber(channel.ripplePercent, 1)}%`}
               </span>
             )) : "—"}
           </dd>
-          <MeasurementStatus row={rippleRow} />
+          <MeasurementStatus criterion={criteria.ripple} />
         </div>
       </dl>
     </section>
   );
 }
 
-function MeasurementStatus({ row }: { row: ChecklistMeasurementRow | undefined }) {
-  const icon = row?.state === "yes"
-    ? "✓"
-    : row?.state === "no"
-      ? "×"
-      : row?.state === "manual"
-        ? "✎"
-        : "—";
+const STATUS_SHORT: Record<Criterion["state"], string> = { yes: "Ya", no: "Tidak", unknown: "—" };
+const STATUS_LABELS: Record<Criterion["state"], string> = {
+  yes: "Terpenuhi",
+  no: "Tidak terpenuhi",
+  unknown: "Data kurang",
+};
 
+function MeasurementStatus({ criterion }: { criterion: Criterion }) {
   return (
     <span
-      className={`measurement-status ${row?.state ?? "unknown"}`}
-      title={row?.stateLabel ?? "Status menunggu data"}
-      aria-label={row?.stateLabel ?? "Status menunggu data"}
+      className={`measurement-status ${criterion.state}`}
+      title={`${STATUS_LABELS[criterion.state]} · ${criterion.requirement}`}
+      aria-label={STATUS_LABELS[criterion.state]}
     >
-      {icon}
+      {STATUS_SHORT[criterion.state]}
     </span>
   );
 }
 
 function HarmonicSpectrumPanel({
-  record,
-  feeder,
-  durationMarkers,
+  spectrum,
+  error,
 }: {
-  record: RecordSummary;
-  feeder: FeederSummary;
-  durationMarkers: DurationMarkers;
+  spectrum: HarmonicSpectrum | null;
+  error: string;
 }) {
-  const [spectrum, setSpectrum] = useState<HarmonicSpectrum | null>(null);
-  const [error, setError] = useState("");
   const [signalType, setSignalType] = useState<"voltage" | "current">("voltage");
-  const eventStartSample = Math.round(durationMarkers[0] * record.sampleRateHz / 1000);
-  const eventEndSample = Math.round(durationMarkers[1] * record.sampleRateHz / 1000);
-
-  useEffect(() => {
-    let active = true;
-    setSpectrum(null);
-    setError("");
-
-    invoke<HarmonicSpectrum>("measure_harmonics", {
-      feederName: feeder.name,
-      eventStartSample,
-      eventEndSample,
-    })
-      .then((result) => {
-        if (active) setSpectrum(result);
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(String(reason));
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [eventEndSample, eventStartSample, feeder.name]);
-
   const channels = spectrum?.[signalType] ?? [];
   const chartData = useMemo<ChartData<"bar", (number | null)[], string>>(
     () => ({
@@ -393,33 +303,31 @@ function HarmonicSpectrumPanel({
       plugins: {
         legend: {
           position: "bottom",
-          labels: { color: "#53657a", boxWidth: 8, boxHeight: 8, font: { size: 9 } },
+          labels: { color: "#555b63", boxWidth: 8, boxHeight: 8, font: { size: 11 } },
         },
         tooltip: {
           callbacks: {
             label: (context) =>
-              `${context.dataset.label}: ${Number(context.parsed.y).toLocaleString("id-ID", {
-                maximumFractionDigits: 2,
-              })}%`,
+              `${context.dataset.label}: ${formatNumber(Number(context.parsed.y))}%`,
           },
         },
       },
       scales: {
         x: {
-          title: { display: true, text: "Orde", color: "#53657a", font: { size: 9 } },
-          ticks: { color: "#53657a", font: { size: 9 }, maxTicksLimit: 7, maxRotation: 0 },
+          title: { display: true, text: "Orde", color: "#555b63", font: { size: 11 } },
+          ticks: { color: "#555b63", font: { size: 11 }, maxTicksLimit: 7, maxRotation: 0 },
           grid: { display: false },
         },
         y: {
           beginAtZero: true,
-          title: { display: true, text: "% fund.", color: "#53657a", font: { size: 9 } },
+          title: { display: true, text: "% fund.", color: "#555b63", font: { size: 11 } },
           ticks: {
-            color: "#53657a",
-            font: { size: 9 },
+            color: "#555b63",
+            font: { size: 11 },
             maxTicksLimit: 5,
             callback: (value) => `${value}%`,
           },
-          grid: { color: "rgba(80, 100, 120, 0.14)" },
+          grid: { color: "#e8ebef" },
         },
       },
     }),
@@ -430,7 +338,6 @@ function HarmonicSpectrumPanel({
     <section className="panel harmonic-panel" aria-labelledby="harmonic-title">
       <header className="harmonic-heading">
         <div>
-          <div className="eyebrow">SPEKTRUM FREKUENSI</div>
           <h2 id="harmonic-title">Harmonisa per fasa</h2>
           <p>Orde 2–10 relatif terhadap fundamental; THD dihitung dari orde yang ditampilkan.</p>
         </div>
@@ -457,7 +364,7 @@ function HarmonicSpectrumPanel({
       {error ? (
         <p className="harmonic-message" role="status">{error}</p>
       ) : !spectrum ? (
-        <p className="harmonic-message" role="status">Menghitung spektrum harmonisa dari sampel rekaman...</p>
+        <p className="harmonic-message" role="status">Menghitung spektrum harmonisa…</p>
       ) : (
         <>
           <div className="harmonic-thd-groups">
@@ -473,9 +380,7 @@ function HarmonicSpectrumPanel({
                       <span className="waveform-color-dot" style={{ color: channelColor(channel.name) }} />
                       <span>{channel.name}</span>
                       <strong>
-                        {channel.thdPercent === null
-                          ? "—"
-                          : `${channel.thdPercent.toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`}
+                        {channel.thdPercent === null ? "—" : `${formatNumber(channel.thdPercent)}%`}
                       </strong>
                     </div>
                   ))}

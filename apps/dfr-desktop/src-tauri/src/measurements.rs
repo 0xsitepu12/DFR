@@ -359,3 +359,214 @@ fn rms(samples: &[f32]) -> Result<f64, String> {
         / samples.len() as f64;
     Ok(mean_square.sqrt())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rms_change_reports_signed_delta_and_percentage() {
+        let channel = AnalogChannel {
+            name: "IR".to_string(),
+            unit: "A".to_string(),
+            samples: Vec::new(),
+            min_value: -10.0,
+            max_value: 10.0,
+        };
+
+        let result = measure_channel_rms_change(&channel, &[1.0, -1.0], &[2.0, -2.0])
+            .expect("finite samples should produce RMS values");
+
+        assert_eq!(result.baseline_rms, 1.0);
+        assert_eq!(result.event_rms, 2.0);
+        assert_eq!(result.delta_rms, 1.0);
+        assert_eq!(result.change_percent, Some(100.0));
+    }
+
+    #[test]
+    fn rms_change_does_not_invent_percentage_for_zero_baseline() {
+        let channel = AnalogChannel {
+            name: "IR".to_string(),
+            unit: "A".to_string(),
+            samples: Vec::new(),
+            min_value: -10.0,
+            max_value: 10.0,
+        };
+
+        let result = measure_channel_rms_change(&channel, &[0.0, 0.0], &[1.0, -1.0])
+            .expect("finite samples should produce RMS values");
+
+        assert_eq!(result.delta_rms, 1.0);
+        assert_eq!(result.change_percent, None);
+    }
+
+    #[test]
+    fn ripple_ratio_ignores_fundamental_only_and_detects_harmonic_residual() {
+        let samples_per_cycle = 20;
+        let clean_cycle = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                angle.cos() as f32
+            })
+            .collect::<Vec<_>>();
+        let distorted_cycle = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos() + 0.2 * (3.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+
+        let clean_ripple = spectral_metrics_by_cycle(&clean_cycle, samples_per_cycle)
+            .expect("finite cycle should be measured")[0]
+            .expect("nonzero fundamental should have a ratio")
+            .non_fundamental_percent;
+        let distorted_ripple = spectral_metrics_by_cycle(&distorted_cycle, samples_per_cycle)
+            .expect("finite cycle should be measured")[0]
+            .expect("nonzero fundamental should have a ratio")
+            .non_fundamental_percent;
+
+        assert!(clean_ripple < 0.001);
+        assert!((19.0..21.0).contains(&distorted_ripple));
+    }
+
+    #[test]
+    fn harmonic_measurement_reports_orders_and_thd_from_selected_cycles() {
+        let samples_per_cycle = 100;
+        let samples = (0..samples_per_cycle * 3)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * (index % samples_per_cycle) as f64
+                    / samples_per_cycle as f64;
+                (angle.cos() + 0.1 * (2.0 * angle).cos() + 0.2 * (4.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+
+        let (harmonics, thd) = measure_harmonic_content(&samples, samples_per_cycle, &[2, 3, 4, 5])
+            .expect("harmonic spectrum should be measured");
+
+        assert!((harmonics[0].expect("2nd harmonic") - 10.0).abs() < 0.01);
+        assert!(harmonics[1].expect("3rd harmonic") < 0.01);
+        assert!((harmonics[2].expect("4th harmonic") - 20.0).abs() < 0.01);
+        assert!((thd.expect("THD") - 500.0_f64.sqrt()).abs() < 0.02);
+    }
+
+    #[test]
+    fn harmonic_measurement_leaves_zero_fundamental_unavailable() {
+        let samples = vec![0.0; 100];
+
+        let (harmonics, thd) =
+            measure_harmonic_content(&samples, 100, &[2, 3]).expect("finite samples are valid");
+
+        assert_eq!(harmonics, vec![None, None]);
+        assert_eq!(thd, None);
+    }
+
+    #[test]
+    fn animal_criteria_require_single_phase_ground_and_even_current_harmonics() {
+        let samples_per_cycle = 100;
+        let current = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos()
+                    + 0.15 * (2.0 * angle).cos()
+                    + 0.15 * (4.0 * angle).cos()
+                    + 0.15 * (6.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+        let zero = vec![0.0; samples_per_cycle];
+        let currents = PhaseCurrents {
+            ir: &zero,
+            is: &zero,
+            it: &current,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhaseToGround(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(true)
+        );
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhase(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn animal_criteria_require_all_three_even_harmonics_above_threshold() {
+        let samples_per_cycle = 100;
+        let current = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos()
+                    + 0.15 * (2.0 * angle).cos()
+                    + 0.15 * (4.0 * angle).cos()
+                    + 0.02 * (6.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+        let zero = vec![0.0; samples_per_cycle];
+        let currents = PhaseCurrents {
+            ir: &zero,
+            is: &zero,
+            it: &current,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhaseToGround(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn animal_criteria_require_thd_of_at_least_twenty_percent() {
+        let samples_per_cycle = 100;
+        let current = (0..samples_per_cycle)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64 / samples_per_cycle as f64;
+                (angle.cos()
+                    + 0.05 * (2.0 * angle).cos()
+                    + 0.05 * (4.0 * angle).cos()
+                    + 0.05 * (6.0 * angle).cos()) as f32
+            })
+            .collect::<Vec<_>>();
+        let zero = vec![0.0; samples_per_cycle];
+        let currents = PhaseCurrents {
+            ir: &zero,
+            is: &zero,
+            it: &current,
+            ground: &zero,
+        };
+
+        assert_eq!(
+            animal_criteria_met(
+                &FaultType::SinglePhaseToGround(Phase::T),
+                &currents,
+                1000.0,
+                10.0,
+                samples_per_cycle - 1,
+            )
+            .expect("valid harmonic data should be classified"),
+            Some(false)
+        );
+    }
+}

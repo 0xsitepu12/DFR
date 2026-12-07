@@ -1,10 +1,15 @@
 import {
   GROUND_IN_MIN_DURATION_MS,
-  GROUND_IN_RANGE_PU,
   groundInRangeDuration,
+  LOADING_THRESHOLD_PERCENT,
+  NEAR_ZERO_RATIO,
+  PHASE_VOLTAGE_RANGE_PU,
+  UNBALANCE_THRESHOLD_PERCENT,
+  voltagePerUnit,
   type LightningActivity,
-} from "./checklist";
-import type { AnalysisSummary, ChecklistMetrics } from "./types";
+} from "./criteria";
+import { CAUSE_LABELS, type CauseKey, type DecisionKey } from "./faultTree";
+import type { ChecklistMetrics } from "./types";
 
 /**
  * Cause percentages from a "soft" version of the flowchart.
@@ -15,37 +20,6 @@ import type { AnalysisSummary, ChecklistMetrics } from "./types";
  * path, so the causes always add up to 100% and, with clear-cut measurements, the largest one
  * is the flowchart's own result. These are rule-based confidence scores, not statistics.
  */
-
-export type CauseKey =
-  | "nsf"
-  | "lightning"
-  | "tree"
-  | "brokenConductor"
-  | "animal"
-  | "usf"
-  | "saggingConductor"
-  | "flyingObject";
-
-export const CAUSE_LABELS: Record<CauseKey, string> = {
-  nsf: "NSF",
-  lightning: "Petir",
-  tree: "Pohon",
-  brokenConductor: "Konduktor putus",
-  animal: "Hewan",
-  usf: "USF",
-  saggingConductor: "Sagging konduktor",
-  flyingObject: "Flying object",
-};
-
-export type DecisionKey =
-  | "change"
-  | "neutral"
-  | "lightning"
-  | "ripple"
-  | "groundRise"
-  | "unbalance"
-  | "harmonics"
-  | "loading";
 
 export interface CauseLikelihood {
   /** Chance of "Ya" per decision box; null when it could not be measured (counted as 50%). */
@@ -58,7 +32,8 @@ export interface CauseLikelihood {
 
 interface CauseLikelihoodInput {
   metrics: ChecklistMetrics | null;
-  analysis: AnalysisSummary | null;
+  /** Backend one-cycle harmonic (animal) check; null when it cannot be judged. */
+  animalCriteriaMet: boolean | null;
   lightningActivity: LightningActivity;
   changeThresholdPercent: number;
   rippleThresholdPercent: number;
@@ -76,10 +51,6 @@ const BAND_STEEPNESS = Math.log(19);
 const LIGHTNING_CHANCE: Record<LightningActivity, number> = { yes: 0.9, no: 0.05, unset: 0.1 };
 /** The animal (harmonic) check only gives a yes/no from the backend. */
 const HARMONIC_CHANCE = { met: 0.85, notMet: 0.15 };
-const NEAR_ZERO_RATIO = 0.1;
-const LOW_PHASE_CURRENT_RATIO = 0.1;
-const UNBALANCE_THRESHOLD_PERCENT = 10;
-const LOADING_THRESHOLD_PERCENT = 80;
 
 function aboveThreshold(value: number, threshold: number) {
   if (!(threshold > 0)) return value > 0 ? 1 : 0;
@@ -110,7 +81,7 @@ function both(first: number | null, second: number | null) {
 
 function decisionChances({
   metrics,
-  analysis,
+  animalCriteriaMet,
   lightningActivity,
   changeThresholdPercent,
   rippleThresholdPercent,
@@ -120,9 +91,9 @@ function decisionChances({
   lineFrequencyHz,
 }: CauseLikelihoodInput): Record<DecisionKey, number | null> {
   const harmonics =
-    analysis?.animalCriteriaMet === true
+    animalCriteriaMet === true
       ? HARMONIC_CHANCE.met
-      : analysis?.animalCriteriaMet === false
+      : animalCriteriaMet === false
         ? HARMONIC_CHANCE.notMet
         : null;
   const lightning = LIGHTNING_CHANCE[lightningActivity];
@@ -134,7 +105,7 @@ function decisionChances({
       lightning,
       ripple: null,
       groundRise: null,
-      unbalance: null,
+      brokenConductor: null,
       harmonics,
       loading: null,
     };
@@ -171,27 +142,26 @@ function decisionChances({
   const ripple = bestRipple === null ? null : aboveThreshold(bestRipple, rippleThresholdPercent);
 
   // POHON: IN inside 0,6–0,9 pu long enough, and a phase voltage inside 0,6–0,9 pu.
-  const groundDuration = groundInRangeDuration(
-    metrics,
+  const groundDuration = groundInRangeDuration(metrics, {
     nominalCurrentAmps,
     groundThresholdAmps,
     sampleRateHz,
     lineFrequencyHz,
-  );
+  });
   const durationChance = groundDuration.hasData
     ? aboveThreshold(groundDuration.durationMs, GROUND_IN_MIN_DURATION_MS)
     : null;
-  const voltagePerUnit = metrics.voltage
-    .filter((channel) => channel.baselineRms > Number.EPSILON)
-    .map((channel) => channel.eventRms / channel.baselineRms);
   const voltageBandChance = maximum(
-    voltagePerUnit.map((perUnit) => insideBand(perUnit, ...GROUND_IN_RANGE_PU)),
+    metrics.voltage
+      .map(voltagePerUnit)
+      .filter((perUnit): perUnit is number => perUnit !== null)
+      .map((perUnit) => insideBand(perUnit, ...PHASE_VOLTAGE_RANGE_PU)),
   );
   const groundRise = both(durationChance, voltageBandChance);
 
   // KONDUKTOR PUTUS: unbalance with a phase current near zero in the same cycle, and that
   // phase's voltage dropping near zero.
-  const lowCurrentAmps = nominalCurrentAmps * LOW_PHASE_CURRENT_RATIO;
+  const lowCurrentAmps = nominalCurrentAmps * NEAR_ZERO_RATIO;
   const currentCycleCount =
     metrics.current.length > 0
       ? Math.min(...metrics.current.map((channel) => channel.fundamentalRmsByCycle.length))
@@ -211,16 +181,17 @@ function decisionChances({
   }
   const nearZeroChances = metrics.current.flatMap((current, index) => {
     const voltage = metrics.voltage[index];
-    if (!voltage || voltage.baselineRms <= Number.EPSILON) return [];
+    const perUnit = voltage ? voltagePerUnit(voltage) : null;
+    if (perUnit === null) return [];
     const lowCurrent = maximum(
       current.fundamentalRmsByCycle
         .filter((value): value is number => value !== null)
         .map((value) => belowThreshold(value, lowCurrentAmps)),
     );
     if (lowCurrent === null) return [];
-    return [lowCurrent * belowThreshold(voltage.eventRms / voltage.baselineRms, NEAR_ZERO_RATIO)];
+    return [lowCurrent * belowThreshold(perUnit, NEAR_ZERO_RATIO)];
   });
-  const unbalance = both(maximum(brokenCycleChances), maximum(nearZeroChances));
+  const brokenConductor = both(maximum(brokenCycleChances), maximum(nearZeroChances));
 
   const largestLoadPercent =
     nominalCurrentAmps > Number.EPSILON
@@ -231,7 +202,7 @@ function decisionChances({
       ? null
       : aboveThreshold(largestLoadPercent, LOADING_THRESHOLD_PERCENT);
 
-  return { change, neutral, lightning, ripple, groundRise, unbalance, harmonics, loading };
+  return { change, neutral, lightning, ripple, groundRise, brokenConductor, harmonics, loading };
 }
 
 export function causeLikelihood(input: CauseLikelihoodInput): CauseLikelihood {
@@ -245,14 +216,14 @@ export function causeLikelihood(input: CauseLikelihoodInput): CauseLikelihood {
   const noLightningSign = no("lightning") * no("ripple");
   const reachesGround = reachesLightningChecks * noLightningSign;
   const reachesUnbalance = reachesGround * no("groundRise");
-  const reachesHarmonics = reachesUnbalance * no("unbalance");
+  const reachesHarmonics = reachesUnbalance * no("brokenConductor");
   const reachesLoading = reachesNeutral * no("neutral");
 
   const share: Record<CauseKey, number> = {
     nsf: no("change"),
     lightning: reachesLightningChecks * (1 - noLightningSign),
     tree: reachesGround * yes("groundRise"),
-    brokenConductor: reachesUnbalance * yes("unbalance"),
+    brokenConductor: reachesUnbalance * yes("brokenConductor"),
     animal: reachesHarmonics * yes("harmonics"),
     usf: reachesHarmonics * no("harmonics"),
     saggingConductor: reachesLoading * yes("loading"),

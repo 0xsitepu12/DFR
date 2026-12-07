@@ -1,108 +1,44 @@
-import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChecklistMeasurementRow, LightningActivity } from "./checklist";
-import { formatLikelihood, type CauseKey, type CauseLikelihood, type DecisionKey } from "./causeLikelihood";
-import type { DurationMarkers } from "./WaveformChart";
+import { useEffect, useRef, useState } from "react";
+import { formatLikelihood, type CauseLikelihood } from "./causeLikelihood";
+import {
+  GROUND_IN_MIN_DURATION_MS,
+  LOADING_THRESHOLD_PERCENT,
+  voltagePerUnit,
+  type Criteria,
+  type LightningActivity,
+} from "./criteria";
+import {
+  branchState,
+  CAUSE_LABELS,
+  stateAlongPath,
+  type BranchChoice,
+  type CauseKey,
+  type DecisionKey,
+  type FaultTree,
+  type FlowElementState,
+} from "./faultTree";
+import { formatNumber, phaseLetter } from "./formatters";
+import { LightningToggle } from "./LightningToggle";
+import { groundThresholdAmps, type AnalysisSettings } from "./settings";
 import type { AnalysisSummary, ChecklistMetrics, HarmonicSpectrum } from "./types";
 import "./AnalysisFlowchart.css";
 
-type FlowState = "met" | "not-met" | "unknown";
-type FlowElementState = FlowState | "static";
-type BranchChoice = "yes" | "no";
 type NodeShape = "terminal" | "process" | "decision";
 type NodeSide = "left" | "right" | "top" | "bottom";
 
 interface AnalysisFlowchartProps {
   analysis: AnalysisSummary | null;
-  measurementRows: ChecklistMeasurementRow[];
   metrics: ChecklistMetrics | null;
-  feederName: string;
-  durationMarkers: DurationMarkers;
+  harmonics: HarmonicSpectrum | null;
+  harmonicsError: string;
+  criteria: Criteria;
+  tree: FaultTree;
+  likelihood: CauseLikelihood | null;
+  settings: AnalysisSettings;
   lightningActivity: LightningActivity;
   onLightningActivityChange: (value: LightningActivity) => void;
-  nominalCurrentAmps: number;
-  groundThresholdAmps: number;
-  rippleThresholdPercent: number;
   sample: number;
   sampleRateHz: number;
-  likelihood: CauseLikelihood | null;
-}
-
-function rowState(rows: ChecklistMeasurementRow[], key: string): FlowState {
-  const state = rows.find((row) => row.key === key)?.state;
-  if (state === "yes") return "met";
-  if (state === "no") return "not-met";
-  return "unknown";
-}
-
-function allMet(states: FlowState[]): FlowState {
-  if (states.includes("not-met")) return "not-met";
-  if (states.includes("unknown")) return "unknown";
-  return "met";
-}
-
-function anyMet(states: FlowState[]): FlowState {
-  if (states.includes("met")) return "met";
-  if (states.includes("unknown")) return "unknown";
-  return "not-met";
-}
-
-function branchState(condition: FlowState, choice: BranchChoice): FlowState {
-  if (condition === "unknown") return "unknown";
-  return (condition === "met") === (choice === "yes") ? "met" : "not-met";
-}
-
-function stateAlongPath(path: FlowState, condition: FlowState): FlowElementState {
-  if (path === "not-met") return "static";
-  if (path === "unknown") return "unknown";
-  return condition;
-}
-
-function voltageRangeState(metrics: ChecklistMetrics | null): FlowState {
-  if (!metrics) return "unknown";
-  const valid = metrics.voltage.filter((channel) => channel.baselineRms > Number.EPSILON);
-  if (valid.some((channel) => {
-    const perUnit = channel.eventRms / channel.baselineRms;
-    return perUnit >= 0.6 && perUnit <= 0.9;
-  })) {
-    return "met";
-  }
-  return valid.length === metrics.voltage.length && valid.length > 0 ? "not-met" : "unknown";
-}
-
-function voltageNearZeroState(
-  metrics: ChecklistMetrics | null,
-  nominalCurrentAmps: number,
-): FlowState {
-  if (!metrics) return "unknown";
-
-  const phasePairs = metrics.current.map((current, index) => ({
-    current,
-    voltage: metrics.voltage[index],
-  }));
-  let hasCurrentCycleData = false;
-  let hasLowCurrentPhase = false;
-  let hasComparableVoltage = false;
-
-  for (const { current, voltage } of phasePairs) {
-    if (!voltage) continue;
-    const cycleValues = current.fundamentalRmsByCycle.filter(
-      (value): value is number => value !== null,
-    );
-    if (cycleValues.length === 0) continue;
-    hasCurrentCycleData = true;
-    if (!cycleValues.some((value) => value <= nominalCurrentAmps * 0.1)) continue;
-    hasLowCurrentPhase = true;
-    if (voltage.baselineRms <= Number.EPSILON) continue;
-
-    hasComparableVoltage = true;
-    if (voltage.eventRms / voltage.baselineRms <= 0.1) return "met";
-  }
-
-  if (!hasCurrentCycleData || !hasLowCurrentPhase || !hasComparableVoltage) {
-    return "unknown";
-  }
-  return "not-met";
 }
 
 function maximumHarmonicPercent(spectrum: HarmonicSpectrum | null, order: number): number | null {
@@ -127,15 +63,10 @@ function maximumThdPercent(spectrum: HarmonicSpectrum | null): number | null {
 function statusLabel(state: FlowElementState, outcome: boolean) {
   if (state === "static") return "";
   // Outcomes only speak up when they are the result; inactive ones stay quiet and dimmed.
-  if (outcome) return state === "met" ? "✓ Jalur aktif" : "";
-  if (state === "met") return "✓ Terpenuhi";
-  if (state === "not-met") return "× Tidak terpenuhi";
-  return "Data belum cukup";
-}
-
-/** "IR SIGLI" / "VR SIGLI" / "R SIGLI" → "R": the feeder name is already in the header. */
-function phaseLetter(channelName: string) {
-  return channelName.trim().split(/\s+/)[0].replace(/^[IV]/, "") || channelName;
+  if (outcome) return state === "met" ? "Jalur aktif" : "";
+  if (state === "met") return "Terpenuhi";
+  if (state === "not-met") return "Tidak terpenuhi";
+  return "Data kurang";
 }
 
 function FlowNode({
@@ -351,10 +282,10 @@ function FlowLegend({ x, y, width }: { x: number; y: number; width: number }) {
   const items: { kind: "node" | "branch"; state: FlowElementState; label: string }[] = [
     { kind: "node", state: "met", label: "Terpenuhi" },
     { kind: "node", state: "not-met", label: "Tidak terpenuhi" },
-    { kind: "node", state: "static", label: "Belum dinilai" },
-    { kind: "branch", state: "met", label: "Jalur dilalui" },
-    { kind: "branch", state: "not-met", label: "Tidak dilalui" },
-    { kind: "branch", state: "unknown", label: "Data belum cukup" },
+    { kind: "node", state: "static", label: "Di luar jalur" },
+    { kind: "branch", state: "met", label: "Jalur aktif" },
+    { kind: "branch", state: "not-met", label: "Jalur tidak aktif" },
+    { kind: "branch", state: "unknown", label: "Data kurang" },
   ];
   // A small gap separates the box swatches from the line swatches.
   const rowY = (index: number) => y + 34 + index * 16 + (index >= 3 ? 4 : 0);
@@ -363,7 +294,7 @@ function FlowLegend({ x, y, width }: { x: number; y: number; width: number }) {
   return (
     <g className="analysis-flow-legend" aria-label="Keterangan warna flowchart">
       <rect className="analysis-flow-legend-box" x={x} y={y} width={width} height={height} rx={8} />
-      <text className="analysis-flow-legend-title" x={x + 12} y={y + 17}>KETERANGAN</text>
+      <text className="analysis-flow-legend-title" x={x + 12} y={y + 17}>Keterangan</text>
       <text className="analysis-flow-legend-note" x={x + width - 12} y={y + 17} textAnchor="end">
         Y = Ya · T = Tidak
       </text>
@@ -387,26 +318,21 @@ function FlowLegend({ x, y, width }: { x: number; y: number; width: number }) {
 
 export function AnalysisFlowchart({
   analysis,
-  measurementRows,
   metrics,
-  feederName,
-  durationMarkers,
+  harmonics,
+  harmonicsError,
+  criteria,
+  tree,
+  likelihood,
+  settings,
   lightningActivity,
   onLightningActivityChange,
-  nominalCurrentAmps,
-  groundThresholdAmps,
-  rippleThresholdPercent,
   sample,
   sampleRateHz,
-  likelihood,
 }: AnalysisFlowchartProps) {
   const flowchartRef = useRef<HTMLElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState("");
-  const [harmonicSpectrum, setHarmonicSpectrum] = useState<HarmonicSpectrum | null>(null);
-  const [harmonicSpectrumError, setHarmonicSpectrumError] = useState("");
-  const eventStartSample = Math.round(durationMarkers[0] * sampleRateHz / 1000);
-  const eventEndSample = Math.round(durationMarkers[1] * sampleRateHz / 1000);
 
   useEffect(() => {
     function updateFullscreenState() {
@@ -418,30 +344,6 @@ export function AnalysisFlowchart({
     document.addEventListener("fullscreenchange", updateFullscreenState);
     return () => document.removeEventListener("fullscreenchange", updateFullscreenState);
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    setHarmonicSpectrum(null);
-    setHarmonicSpectrumError("");
-
-    if (!feederName) return;
-
-    invoke<HarmonicSpectrum>("measure_harmonics", {
-      feederName,
-      eventStartSample,
-      eventEndSample,
-    })
-      .then((result) => {
-        if (active) setHarmonicSpectrum(result);
-      })
-      .catch((reason: unknown) => {
-        if (active) setHarmonicSpectrumError(String(reason));
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [eventEndSample, eventStartSample, feederName]);
 
   async function toggleFullscreen() {
     const element = flowchartRef.current;
@@ -458,196 +360,84 @@ export function AnalysisFlowchart({
     }
   }
 
-  const change = rowState(measurementRows, "change-summary");
-  const neutral = rowState(measurementRows, "neutral-current");
-  // Lightning and 3-phase ripple are two parallel checks below "Terdapat IN?"; either one
-  // leads to PETIR (lightning can occur without ripple). Lightning is a manual confirmation:
-  // "Belum diisi" counts as not confirmed.
-  const lightning: FlowState = lightningActivity === "yes" ? "met" : "not-met";
-  const ripple = rowState(measurementRows, "ripple-three-phase");
-  const rowsByKey = useMemo(
-    () => new Map(measurementRows.map((row) => [row.key, row])),
-    [measurementRows],
-  );
-  const formatParameterNumber = (value: number | null | undefined, digits = 1) =>
-    value === null || value === undefined || !Number.isFinite(value)
-      ? "—"
-      : value.toLocaleString("id-ID", { maximumFractionDigits: digits });
-  const maximumGroundMagnitude = metrics?.groundFundamentalMagnitudeByCycle.reduce<number | null>(
-    (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
-    null,
-  ) ?? null;
-  // Same full-recording series the IN duration check uses, so the node's values agree.
-  const maximumGroundRms = metrics?.groundFundamentalRmsByCycleFullRecord.reduce<number | null>(
-    (maximum, value) => value === null ? maximum : Math.max(maximum ?? value, value),
-    null,
-  ) ?? null;
-  const maximumGroundPu =
-    maximumGroundRms === null || nominalCurrentAmps <= Number.EPSILON
-      ? null
-      : maximumGroundRms / nominalCurrentAmps;
-  const ripplePhaseParameters = metrics?.voltage.map((channel) =>
-    `${phaseLetter(channel.name)} ${formatParameterNumber(channel.ripplePercent, 0)}%`,
-  ) ?? [];
-  const changeMatch = rowsByKey.get("change-summary")?.result.match(
-    /^(\d+) fasa melewati ambang (.+)$/,
-  );
-  const groundDurationResult = rowsByKey.get("ground-duration")?.result;
-  const groundDurationMatch = groundDurationResult?.match(
-    /^([\d.,]+) ms · syarat ≥([\d.,]+) ms$/,
-  );
-  const unbalanceParts = rowsByKey.get("current-unbalance")?.result.split(" · ") ?? [];
-  const unbalancePhaseMatch = unbalanceParts[1]?.match(/^(.+?) ≤10%/);
-  const voltageRatioSummary = metrics?.voltage.map((channel) => {
-    const ratio =
-      channel.baselineRms > Number.EPSILON
-        ? channel.eventRms / channel.baselineRms * 100
-        : null;
-    return `${phaseLetter(channel.name)}${formatParameterNumber(ratio, 0)}`;
-  }).join(" ") ?? "—";
-  const loadingPhaseParameters = metrics && nominalCurrentAmps > Number.EPSILON
-    ? metrics.current.map((channel) =>
-      `${phaseLetter(channel.name)} ${formatParameterNumber(channel.baselineRms / nominalCurrentAmps * 100, 0)}%`,
-    )
-    : [];
-  const lightningActivityLabel =
-    lightningActivity === "yes" ? "Ya" : lightningActivity === "no" ? "Tidak" : "Belum";
-  const changeParameters = changeMatch
-    ? [`${changeMatch[1]} fasa · ambang ${changeMatch[2]}`]
+  // Box and branch states come from the fault tree; this component only draws them.
+  const { decisions, reach, outcomes, activeOutcome } = tree;
+  const nodeState = (key: DecisionKey) => stateAlongPath(reach[key], decisions[key]);
+  const branch = (key: DecisionKey, choice: BranchChoice): FlowElementState =>
+    stateAlongPath(reach[key], branchState(decisions[key], choice));
+  const change = decisions.change;
+  const changesYes = branchState(change, "yes");
+  const neutralNodeState = nodeState("neutral");
+  const neutralYesState = branch("neutral", "yes");
+  const lightningNodeState = nodeState("lightning");
+  const lightningYesState = branch("lightning", "yes");
+  const rippleNodeState = nodeState("ripple");
+  const rippleYesState = branch("ripple", "yes");
+  const groundReach = reach.groundRise;
+  const groundNodeState = nodeState("groundRise");
+  const groundYesState = branch("groundRise", "yes");
+  const groundNoState = branch("groundRise", "no");
+  const unbalanceNodeState = nodeState("brokenConductor");
+  const unbalanceYesState = branch("brokenConductor", "yes");
+  const unbalanceNoState = branch("brokenConductor", "no");
+  const harmonicsNodeState = nodeState("harmonics");
+  const harmonicsYesState = branch("harmonics", "yes");
+  const harmonicsNoState = branch("harmonics", "no");
+  const loadingReach = reach.loading;
+  const loadingNodeState = nodeState("loading");
+  const loadingYesState = branch("loading", "yes");
+  const loadingNoState = branch("loading", "no");
+
+  // Measured values printed under each box.
+  const duration = criteria.groundDuration.duration;
+  const voltageRatioSummary = metrics?.voltage
+    .map((channel) => {
+      const perUnit = voltagePerUnit(channel);
+      return `${phaseLetter(channel.name)}${formatNumber(perUnit === null ? null : perUnit * 100, 0)}`;
+    })
+    .join(" ") ?? "—";
+  const changeParameters = metrics
+    ? [`${criteria.change.changedChannels} kanal berubah · ambang ${formatNumber(settings.changeThresholdPercent, 1)}%`]
     : ["Menunggu data"];
-  const rippleParameters = [
-    ...(ripplePhaseParameters.length > 0 ? ripplePhaseParameters : ["Ripple: —"]),
-    `Ambang ≥${rippleThresholdPercent}%`,
-  ];
-  const lightningParameters = [`Input: ${lightningActivityLabel}`];
   const neutralParameters = [
-    `IN max ${formatParameterNumber(maximumGroundMagnitude)} A`,
-    `Ambang ${formatParameterNumber(groundThresholdAmps)} A`,
+    `IN maks ${formatNumber(criteria.neutral.peakAmps, 1)} A`,
+    `Ambang ${formatNumber(groundThresholdAmps(settings), 1)} A`,
   ];
-  const loadingParameters = loadingPhaseParameters.length > 0
-    ? [
-      // Kept short: the node's lower connector runs down its centre line.
-      loadingPhaseParameters.join(" "),
-      "Ambang 80%",
-    ]
-    : ["Beban: —", "Ambang 80%"];
+  const lightningParameters = [`Input petir: ${criteria.lightning.measured.toLowerCase()}`];
+  const rippleParameters = [
+    ...(metrics?.voltage.map(
+      (channel) => `${phaseLetter(channel.name)} ${formatNumber(channel.ripplePercent, 0)}%`,
+    ) ?? ["Ripple: —"]),
+    `Ambang ≥${formatNumber(settings.rippleThresholdPercent, 1)}%`,
+  ];
   const groundParameters = [
-    `IN max ${formatParameterNumber(maximumGroundPu, 2)} pu`,
-    `Durasi ${groundDurationMatch?.[1] ?? "—"}/≥${groundDurationMatch?.[2] ?? "120"} ms`,
+    `IN maks ${formatNumber(duration?.maximumPu, 2)} pu`,
+    `Durasi ${duration?.hasData ? formatNumber(duration.durationMs, 0) : "—"}/≥${GROUND_IN_MIN_DURATION_MS} ms`,
   ];
   const unbalanceParameters = [
-    `Unbal ${unbalanceParts[0] ?? "—"}`,
-    `I≤10%: ${unbalancePhaseMatch && !unbalancePhaseMatch[1].startsWith("tidak")
-      ? unbalancePhaseMatch[1].split(/,\s*/).map(phaseLetter).join(", ")
-      : "—"}`,
+    `Unbalance ${formatNumber(criteria.unbalance.maximumUnbalancePercent, 1)}%`,
+    `Fasa ≤10% In: ${criteria.unbalance.lowCurrentPhases.map(phaseLetter).join(", ") || "—"}`,
     `V% ${voltageRatioSummary}`,
   ];
-  const harmonicParameters = harmonicSpectrum
+  const harmonicParameters = harmonics
     ? [
-      `H2/H4 ${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 2), 1)}/${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 4), 1)}%`,
-      `H6/THD ${formatParameterNumber(maximumHarmonicPercent(harmonicSpectrum, 6), 1)}/${formatParameterNumber(maximumThdPercent(harmonicSpectrum), 1)}%`,
+      `H2/H4 ${formatNumber(maximumHarmonicPercent(harmonics, 2), 1)}/${formatNumber(maximumHarmonicPercent(harmonics, 4), 1)}%`,
+      `H6/THD ${formatNumber(maximumHarmonicPercent(harmonics, 6), 1)}/${formatNumber(maximumThdPercent(harmonics), 1)}%`,
     ]
-    : [harmonicSpectrumError ? "Spektrum gagal dimuat" : "Menghitung spektrum...", "H2/4/6 ≥3% · THD ≥20%"];
-  const groundRise = allMet([
-    rowState(measurementRows, "ground-duration"),
-    voltageRangeState(metrics),
-  ]);
-  const unbalanceAndVoltageDrop = allMet([
-    rowState(measurementRows, "current-unbalance"),
-    voltageNearZeroState(metrics, nominalCurrentAmps),
-  ]);
-  const loading = rowState(measurementRows, "pre-fault-loading");
-  const harmonics: FlowState =
-    analysis === null
-      ? "unknown"
-      : analysis.animalCriteriaMet === null
-        ? "unknown"
-        : analysis.animalCriteriaMet
-          ? "met"
-          : "not-met";
+    : [harmonicsError ? "Spektrum gagal dimuat" : "Menghitung spektrum...", "H2/4/6 ≥3% · THD ≥20%"];
+  const loadingParameters = [
+    // Kept short: the node's lower connector runs down its centre line.
+    metrics
+      ? metrics.current
+        .map((channel, index) => `${phaseLetter(channel.name)} ${formatNumber(criteria.loading.loadPercentByPhase[index], 0)}%`)
+        .join(" ")
+      : "Beban: —",
+    `Ambang ${LOADING_THRESHOLD_PERCENT}%`,
+  ];
 
-  const changesYes = branchState(change, "yes");
-  const lightningYes = branchState(lightning, "yes");
-  const lightningNo = branchState(lightning, "no");
-  const rippleYes = branchState(ripple, "yes");
-  const rippleNo = branchState(ripple, "no");
-  const neutralYes = branchState(neutral, "yes");
-  const neutralNo = branchState(neutral, "no");
-  const groundYes = branchState(groundRise, "yes");
-  const groundNo = branchState(groundRise, "no");
-  const unbalanceYes = branchState(unbalanceAndVoltageDrop, "yes");
-  const unbalanceNo = branchState(unbalanceAndVoltageDrop, "no");
-  const harmonicsYes = branchState(harmonics, "yes");
-  const harmonicsNo = branchState(harmonics, "no");
-  const loadingYes = branchState(loading, "yes");
-  const loadingNo = branchState(loading, "no");
-
-  const neutralReach = changesYes;
-  const neutralNodeState = stateAlongPath(neutralReach, neutral);
-  const neutralYesState = stateAlongPath(neutralReach, neutralYes);
-  const lightningReach = allMet([neutralReach, neutralYes]);
-  const lightningNodeState = stateAlongPath(lightningReach, lightning);
-  const lightningYesState = stateAlongPath(lightningReach, lightningYes);
-  const rippleNodeState = stateAlongPath(lightningReach, ripple);
-  const rippleYesState = stateAlongPath(lightningReach, rippleYes);
-  const groundReach = allMet([lightningReach, lightningNo, rippleNo]);
-  const groundNodeState = stateAlongPath(groundReach, groundRise);
-  const groundYesState = stateAlongPath(groundReach, groundYes);
-  const groundNoState = stateAlongPath(groundReach, groundNo);
-  const unbalanceReach = allMet([groundReach, groundNo]);
-  const unbalanceNodeState = stateAlongPath(unbalanceReach, unbalanceAndVoltageDrop);
-  const unbalanceYesState = stateAlongPath(unbalanceReach, unbalanceYes);
-  const unbalanceNoState = stateAlongPath(unbalanceReach, unbalanceNo);
-  const harmonicsReach = allMet([unbalanceReach, unbalanceNo]);
-  const harmonicsNodeState = stateAlongPath(harmonicsReach, harmonics);
-  const harmonicsYesState = stateAlongPath(harmonicsReach, harmonicsYes);
-  const harmonicsNoState = stateAlongPath(harmonicsReach, harmonicsNo);
-  const loadingReach = allMet([neutralReach, neutralNo]);
-  const loadingNodeState = stateAlongPath(loadingReach, loading);
-  const loadingYesState = stateAlongPath(loadingReach, loadingYes);
-  const loadingNoState = stateAlongPath(loadingReach, loadingNo);
-
-  const outcomes = {
-    nsf: branchState(change, "no"),
-    lightning: anyMet([
-      allMet([lightningReach, lightningYes]),
-      allMet([lightningReach, rippleYes]),
-    ]),
-    tree: allMet([groundReach, groundYes]),
-    brokenConductor: allMet([groundReach, groundNo, unbalanceYes]),
-    animal: allMet([
-      groundReach,
-      groundNo,
-      unbalanceNo,
-      harmonicsYes,
-    ]),
-    usf: allMet([
-      groundReach,
-      groundNo,
-      unbalanceNo,
-      harmonicsNo,
-    ]),
-    saggingConductor: allMet([loadingReach, loadingYes]),
-    flyingObject: allMet([loadingReach, loadingNo]),
-  };
-  const sampleTime = (sample / sampleRateHz).toFixed(4);
-  // The flowchart's own result: the paths are exclusive, so at most one outcome is met.
-  // (The backend cause only recognises "Hewan", so it would contradict the chart.)
-  const outcomeLabels: Record<CauseKey, string> = {
-    nsf: "NSF",
-    lightning: "Petir",
-    tree: "Pohon",
-    brokenConductor: "Konduktor putus",
-    animal: "Hewan",
-    usf: "USF",
-    saggingConductor: "Sagging konduktor",
-    flyingObject: "Flying object",
-  };
-  const activeOutcome = (Object.keys(outcomes) as CauseKey[]).find(
-    (key) => outcomes[key] === "met",
-  );
+  const sampleTime = formatNumber(sample / sampleRateHz, 4);
   const causeText = activeOutcome
-    ? outcomeLabels[activeOutcome]
+    ? CAUSE_LABELS[activeOutcome]
     : analysis
       ? "Belum dapat ditentukan (data belum cukup)"
       : "Menunggu hasil analisis";
@@ -665,38 +455,21 @@ export function AnalysisFlowchart({
         <div
           className="analysis-flowchart-title"
           title={
-            `Alur mengikuti flowchart aset. Status diperbarui dari pengukuran pada sampel ` +
-            `${sample.toLocaleString("id-ID")} (${sampleTime} s) dan rentang kejadian terpilih. ` +
-            `IN diperiksa otomatis; jika ada IN, aktivitas petir dikonfirmasi sebelum pemeriksaan lanjutan. ` +
-            `Tegangan pu dibandingkan dengan nilai pra-gangguan; “mendekati nol” berarti ≤10%.`
+            `Alur mengikuti flowchart analisis DFR. Status dihitung dari sampel ` +
+            `${formatNumber(sample, 0)} (${sampleTime} s) dan rentang penanda di tab Grafik. ` +
+            `IN diperiksa otomatis; aktivitas petir diisi manual. ` +
+            `Tegangan pu dibandingkan dengan nilai pra-gangguan; “mendekati nol” berarti ≤ 0,1 pu.`
           }
         >
           <h1>Flowchart penyebab gangguan</h1>
           <span className="analysis-flowchart-meta">
-            Sampel {sample.toLocaleString("id-ID")} · {sampleTime} s
+            Sampel {formatNumber(sample, 0)} · {sampleTime} s
           </span>
         </div>
         <div className="analysis-flowchart-tools">
           <div className="flowchart-lightning-control">
-            <span className="flowchart-control-label">Petir?</span>
-            <div className="flowchart-lightning-options" role="group" aria-label="Aktivitas petir">
-              {([
-                ["yes", "Ya"],
-                ["no", "Tidak"],
-                ["unset", "—"],
-              ] as const).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  title={value === "unset" ? "Belum diisi" : `Aktivitas petir: ${label}`}
-                  className={lightningActivity === value ? "selected" : ""}
-                  aria-pressed={lightningActivity === value}
-                  onClick={() => onLightningActivityChange(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <span className="flowchart-control-label">Aktivitas petir</span>
+            <LightningToggle value={lightningActivity} onChange={onLightningActivityChange} />
           </div>
           <button
             type="button"
@@ -713,9 +486,9 @@ export function AnalysisFlowchart({
           Tidak dapat membuka layar penuh: {fullscreenError}
         </p>
       )}
-      {harmonicSpectrumError && (
+      {harmonicsError && (
         <p className="flowchart-data-error" role="alert">
-          Tidak dapat menghitung parameter harmonik: {harmonicSpectrumError}
+          Tidak dapat menghitung parameter harmonik: {harmonicsError}
         </p>
       )}
 
@@ -779,7 +552,7 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={420} y={85} width={170} height={48} shape="terminal"
-                lines={["NSF"]} state={outcomes.nsf} outcome percent={causePercent("nsf")} inputSide="bottom"
+                lines={[CAUSE_LABELS.nsf]} state={outcomes.nsf} outcome percent={causePercent("nsf")} inputSide="bottom"
               />
               <FlowNode
                 x={650} y={200} width={145} height={86} shape="decision"
@@ -793,19 +566,19 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={560} y={345} width={130} height={64} shape="decision"
-                lines={["Aktivitas", "petir?"]} state={lightningNodeState} yesChance={yesChance("lightning")}
+                lines={["Aktivitas petir?"]} state={lightningNodeState} yesChance={yesChance("lightning")}
                 inputSide="top" outputSides={["bottom"]}
                 parameters={lightningParameters}
               />
               <FlowNode
                 x={740} y={345} width={130} height={64} shape="decision"
-                lines={["Ripple", "3 fasa?"]} state={rippleNodeState} yesChance={yesChance("ripple")}
+                lines={["Ripple tegangan", "tiga fasa?"]} state={rippleNodeState} yesChance={yesChance("ripple")}
                 inputSide="top" outputSides={["bottom"]}
                 parameters={rippleParameters}
               />
               <FlowNode
                 x={650} y={640} width={130} height={48} shape="terminal"
-                lines={["PETIR"]} state={outcomes.lightning} outcome percent={causePercent("lightning")}
+                lines={[CAUSE_LABELS.lightning]} state={outcomes.lightning} outcome percent={causePercent("lightning")}
                 inputSide="left" extraInputSides={["right"]}
               />
               <FlowNode
@@ -816,51 +589,51 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={1310} y={180} width={180} height={86} shape="decision"
-                lines={["Beban fasa", "≥80% pra-gangguan?"]} state={loadingNodeState} yesChance={yesChance("loading")}
+                lines={["Beban pra-gangguan", "≥ 80% In?"]} state={loadingNodeState} yesChance={yesChance("loading")}
                 inputSide="left" outputSides={["top", "bottom"]}
                 parameters={loadingParameters}
               />
               <FlowNode
                 x={1540} y={85} width={195} height={48} shape="terminal"
-                lines={["FLYING OBJECT"]} state={outcomes.flyingObject} outcome percent={causePercent("flyingObject")} inputSide="left"
+                lines={[CAUSE_LABELS.flyingObject]} state={outcomes.flyingObject} outcome percent={causePercent("flyingObject")} inputSide="left"
               />
               <FlowNode
                 x={1540} y={275} width={195} height={48} shape="terminal"
-                lines={["SAGGING KONDUKTOR"]} state={outcomes.saggingConductor} outcome percent={causePercent("saggingConductor")} inputSide="left"
+                lines={[CAUSE_LABELS.saggingConductor]} state={outcomes.saggingConductor} outcome percent={causePercent("saggingConductor")} inputSide="left"
               />
               <FlowNode
                 x={870} y={450} width={180} height={112} shape="decision"
-                lines={["IN 0,6–0,9 pu", "≥120 ms dan", "tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState} yesChance={yesChance("groundRise")}
+                lines={["IN 0,6–0,9 pu ≥ 120 ms", "dan tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState} yesChance={yesChance("groundRise")}
                 inputSide="top" outputSides={["bottom", "right"]}
                 parameters={groundParameters}
               />
               <FlowNode
                 x={870} y={640} width={180} height={48} shape="terminal"
-                lines={["POHON"]} state={outcomes.tree} outcome percent={causePercent("tree")} inputSide="top"
+                lines={[CAUSE_LABELS.tree]} state={outcomes.tree} outcome percent={causePercent("tree")} inputSide="top"
               />
               <FlowNode
                 x={1090} y={450} width={180} height={112} shape="decision"
-                lines={["Unbalance arus dan", "tegangan fasa turun", "mendekati nol?"]} state={unbalanceNodeState} yesChance={yesChance("unbalance")}
+                lines={["Arus tidak seimbang dan", "tegangan fasa", "mendekati nol?"]} state={unbalanceNodeState} yesChance={yesChance("brokenConductor")}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={unbalanceParameters}
               />
               <FlowNode
                 x={1090} y={640} width={180} height={48} shape="terminal"
-                lines={["KONDUKTOR PUTUS"]} state={outcomes.brokenConductor} outcome percent={causePercent("brokenConductor")} inputSide="top"
+                lines={[CAUSE_LABELS.brokenConductor]} state={outcomes.brokenConductor} outcome percent={causePercent("brokenConductor")} inputSide="top"
               />
               <FlowNode
                 x={1310} y={450} width={180} height={112} shape="decision"
-                lines={["Gangguan 1 fasa tanah;", "harmonik arus 2/4/6", "≥3%, THD ≥20%?"]} state={harmonicsNodeState} yesChance={yesChance("harmonics")}
+                lines={["Gangguan 1 fasa-tanah,", "harmonisa 2/4/6 ≥ 3%", "dan THD ≥ 20%?"]} state={harmonicsNodeState} yesChance={yesChance("harmonics")}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={harmonicParameters}
               />
               <FlowNode
                 x={1310} y={640} width={180} height={48} shape="terminal"
-                lines={["HEWAN"]} state={outcomes.animal} outcome percent={causePercent("animal")} inputSide="top"
+                lines={[CAUSE_LABELS.animal]} state={outcomes.animal} outcome percent={causePercent("animal")} inputSide="top"
               />
               <FlowNode
                 x={1540} y={450} width={195} height={48} shape="terminal"
-                lines={["USF"]} state={outcomes.usf} outcome percent={causePercent("usf")} inputSide="left"
+                lines={[CAUSE_LABELS.usf]} state={outcomes.usf} outcome percent={causePercent("usf")} inputSide="left"
               />
             </g>
             <FlowLegend x={1162.5} y={532} width={195} />
@@ -869,19 +642,19 @@ export function AnalysisFlowchart({
       </div>
 
       <section className="panel analysis-flowchart-result" aria-label="Hasil analisis pada sampel terpilih">
-        <span><strong>Pola listrik</strong>{analysis?.faultType ?? "Menunggu analisis..."}</span>
+        <span><strong>Jenis gangguan</strong>{analysis?.faultType ?? "Menunggu analisis…"}</span>
         <span><strong>Penyebab</strong>{causeText}</span>
         {likelyCauses.length > 0 && (
           <span
             className="analysis-flowchart-likelihood"
             title={
-              "Tiap kotak keputusan diberi peluang Ya dari seberapa jauh nilai ukur melewati " +
-              "ambangnya (tepat di ambang = 50%). Persentase penyebab = perkalian peluang di " +
-              "sepanjang jalurnya, jadi totalnya 100%. Ini skor keyakinan berbasis aturan, " +
-              "bukan statistik. Petir manual: Ya 90%, Tidak 5%, belum diisi 10%."
+              "Setiap kotak keputusan diberi peluang “Ya” dari jarak nilai terukur ke ambangnya " +
+              "(tepat di ambang = 50%). Persentase penyebab adalah hasil kali peluang di sepanjang " +
+              "jalurnya, sehingga totalnya 100%. Ini skor keyakinan berbasis aturan, bukan " +
+              "probabilitas statistik. Input petir: Ya 90%, Tidak 5%, belum diisi 10%."
             }
           >
-            <strong>Kemungkinan</strong>
+            <strong>Kemungkinan penyebab</strong>
             {likelyCauses.map((cause, index) => (
               <em key={cause.key} data-rank={index}>
                 {cause.label} {formatLikelihood(cause.percent)}
@@ -890,7 +663,7 @@ export function AnalysisFlowchart({
           </span>
         )}
         {analysis?.animalCriteriaMet === null && (
-          <span className="analysis-flowchart-result-note">Data satu siklus belum cukup untuk menilai harmonik.</span>
+          <span className="analysis-flowchart-result-note">Data satu siklus belum cukup untuk menilai harmonisa.</span>
         )}
       </section>
     </section>
