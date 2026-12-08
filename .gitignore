@@ -10,4 +10,6 @@
 *.jpg
 *.png
 !assets/analysis/flow-chart-analisa-dfr.png
+# App icons are drawn for the app, not taken from recordings; the build needs them.
+!apps/dfr-desktop/src-tauri/icons/*.png
 crates/dfr-core/tests/fixtures/*.zip

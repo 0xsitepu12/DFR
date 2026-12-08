@@ -22,6 +22,7 @@ DFR/
 │       │   ├── BreakerTimeline.tsx     # baris PMT (lepas/masuk, trip, A/R) di grafik gelombang
 │       │   ├── AnalysisPage.tsx        # tab Analisis (tabel mode engineer)
 │       │   ├── CycleTrendPanel.tsx     # tren arus fasa, IN & tegangan per siklus (tab Analisis)
+│       │   ├── SplashScreen.tsx        # logo pembuka saat aplikasi dijalankan (+ SplashScreen.css)
 │       │   ├── StartScreen.tsx         # layar awal: daftar rekaman terakhir dan detailnya
 │       │   ├── recentRecordings.ts     # daftar rekaman terakhir di localStorage
 │       │   ├── AnalysisFlowchart.tsx   # tab Alur analisis (diagram)
@@ -96,6 +97,35 @@ publik ini (lihat `.gitignore`). Untuk menjalankan test ini secara lokal, taruh 
 `.cdf.zip` Anda sendiri di `crates/dfr-core/tests/fixtures/sample.zip` — tanpa file itu, test
 ini akan gagal dengan "fixture should exist" dan bisa diabaikan.
 
+## Membuat installer Windows
+
+```powershell
+Set-Location apps\dfr-desktop
+$env:CARGO_TARGET_DIR = "D:\cargo-target\dfr-desktop-release"
+npm run tauri build
+```
+
+Hasilnya satu file setup NSIS di
+`<CARGO_TARGET_DIR>
+eleaseundle
+sis\DFR Analisis_<versi>_x64-setup.exe`:
+
+- Instal per user (tanpa hak admin), dengan shortcut Start Menu dan uninstaller.
+- Ukurannya sekitar 2 MB. Bila PC belum punya WebView2 (Windows 11 dan PC dengan Edge terbaru
+  biasanya sudah punya), setup mengunduhnya saat instal, jadi perlu internet.
+- Untuk PC tanpa internet, buat varian offline yang membawa installer WebView2 (sekitar 290 MB):
+  `npm run tauri build -- --config '{"bundle":{"windows":{"webviewInstallMode":{"type":"offlineInstaller"}}}}'`.
+- Supaya ringan, WebView2 dijalankan tanpa akselerasi GPU dan tanpa layanan latar belakang
+  (`additionalBrowserArgs` di `tauri.conf.json`), dan Rust dioptimalkan untuk ukuran
+  (`opt-level = "s"`).
+- Build pertama mengunduh NSIS dan WebView2, jadi perlu internet.
+- Setup belum ditandatangani (code signing). Windows SmartScreen bisa menampilkan
+  "Windows protected your PC"; pilih **More info → Run anyway**.
+
+Versi aplikasi ada di `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, dan `package.json`;
+naikkan ketiganya bersamaan. Ikon di `src-tauri/icons` dibuat dari satu PNG 1024 × 1024 dengan
+`npx tauri icon <file.png>` (hapus folder `android`, `ios`, dan logo `Square*` yang ikut dibuat).
+
 ## Prasyarat toolchain (Windows)
 
 Tauri di Windows **wajib** pakai toolchain MSVC — linker GNU (MinGW-w64) gagal dengan
@@ -148,6 +178,8 @@ variasi skema yang belum tercakup.
   ditebak dari nama channel; nama di luar pola itu tampil sebagai "sinyal lain".
 
 ## Tab aplikasi
+
+Setiap kali aplikasi dijalankan, logo pembuka tampil sekitar 2,5 detik: ubin biru muncul, gelombang dengan lonjakan gangguan tergambar, lalu titik gangguan berkilat. Klik atau tombol apa pun melewatinya; dengan pengaturan "kurangi animasi" di Windows logo tampil diam sebentar saja.
 
 Sebelum rekaman dibuka, aplikasi menampilkan daftar rekaman terakhir (trigger, gardu, perangkat, bay, sampling, durasi, file) dengan panel detail. Buka file lewat tombol **Buka file…**, Ctrl+O, klik dua kali pada daftar, atau seret file `.cdf` / `.cdf.zip` ke jendela. Status bar di bawah menampilkan path file yang terbuka.
 
