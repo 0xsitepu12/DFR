@@ -5,7 +5,8 @@ use std::ops::RangeInclusive;
 use std::sync::Mutex;
 
 use dfr_core::analysis::{
-    classify::{FaultType, PhaseCurrents, classify},
+    Phase,
+    classify::{PhaseCurrents, classify},
     locate::{FaultLoopInputs, LineParameters, LocateError, LocateResult, locate},
 };
 use dfr_core::feeder::{Feeder, detect_feeders, incomplete_feeders};
@@ -16,6 +17,7 @@ use tauri::State;
 mod measurements;
 use measurements::{
     ChecklistMetrics, HarmonicChannel, HarmonicSpectrum, MAX_HARMONIC_ORDER, animal_criteria_met,
+    faulted_phase,
     measure_channel_rms_change, measure_current_rms_change, measure_harmonic_content,
     measure_voltage_rms_change, spectral_metrics_by_cycle,
 };
@@ -101,6 +103,9 @@ struct AnalysisRequest {
     phase_ratio: f64,
     /// Ground pickup as a multiple of the nominal current.
     ground_ratio: f64,
+    /// The chart markers: the animal (harmonic) check reads the faulted phase over this range.
+    event_start_sample: usize,
+    event_end_sample: usize,
 }
 
 #[derive(Serialize)]
@@ -108,7 +113,8 @@ struct AnalysisRequest {
 struct AnalysisSummary {
     fault_type: String,
     animal_criteria_met: Option<bool>,
-    severity: &'static str,
+    /// The faulted phase current of a single-phase-to-ground fault, whose harmonics decide HEWAN.
+    faulted_current_channel: Option<String>,
     location: Option<LocationSummary>,
     location_message: Option<&'static str>,
 }
@@ -198,6 +204,15 @@ fn measure_checklist_signals(
             .collect();
         let ground_fundamental_rms_by_cycle_full_record =
             fundamental_rms_by_cycle(&ground_channel.samples[..recording.sample_count])?;
+        let full_record_by_cycle = |names: [&str; 3]| {
+            measure_phases(recording, names, |channel| {
+                fundamental_rms_by_cycle(&channel.samples[..recording.sample_count])
+            })
+        };
+        let current_fundamental_rms_by_cycle_full_record =
+            full_record_by_cycle(current_names(&feeder))?;
+        let voltage_fundamental_rms_by_cycle_full_record =
+            full_record_by_cycle(voltage_names(&feeder))?;
 
         Ok(ChecklistMetrics {
             baseline_start_sample,
@@ -228,6 +243,8 @@ fn measure_checklist_signals(
             ground_fundamental_magnitude_by_cycle,
             ground_fundamental_rms_by_cycle,
             ground_fundamental_rms_by_cycle_full_record,
+            current_fundamental_rms_by_cycle_full_record,
+            voltage_fundamental_rms_by_cycle_full_record,
         })
     })
 }
@@ -291,6 +308,8 @@ fn analyze_record(
         nominal_current_amps,
         phase_ratio,
         ground_ratio,
+        event_start_sample,
+        event_end_sample,
     } = request;
     if [line_length_km, x1_ohm_per_km, nominal_current_amps, phase_ratio, ground_ratio]
         .iter()
@@ -326,13 +345,18 @@ fn analyze_record(
             phase_ratio,
             ground_ratio,
         );
-        let animal_criteria_met = animal_criteria_met(
-            &fault_type,
-            &currents,
-            recording.sample_rate_hz,
-            recording.line_frequency_hz,
-            sample,
-        )?;
+        let samples_per_cycle = samples_per_cycle(recording)?;
+        // Markers outside the recording leave the animal check undecided, not the whole analysis.
+        let animal_criteria_met =
+            match event_range(recording, event_start_sample, event_end_sample, samples_per_cycle) {
+                Ok(event) => animal_criteria_met(&fault_type, &currents, samples_per_cycle, event)?,
+                Err(_) => None,
+            };
+        let faulted_current_channel = faulted_phase(&fault_type).map(|phase| match phase {
+            Phase::R => feeder.ir.clone(),
+            Phase::S => feeder.is.clone(),
+            Phase::T => feeder.it.clone(),
+        });
         let loop_inputs = FaultLoopInputs {
             vr: channel(&feeder.vr),
             vs: channel(&feeder.vs),
@@ -358,9 +382,9 @@ fn analyze_record(
         };
 
         Ok(AnalysisSummary {
-            severity: severity(&fault_type),
             fault_type: fault_type.to_string(),
             animal_criteria_met,
+            faulted_current_channel,
             location,
             location_message,
         })
@@ -494,18 +518,6 @@ fn event_range(
         return Err("Rentang kejadian harus mencakup minimal satu siklus.".to_string());
     }
     Ok(start..=end)
-}
-
-fn severity(fault_type: &FaultType) -> &'static str {
-    match fault_type {
-        FaultType::None => "normal",
-        FaultType::SinglePhase(_)
-        | FaultType::SinglePhaseToGround(_)
-        | FaultType::PhaseToPhase(_, _) => "warning",
-        FaultType::DoublePhaseToGround(_, _)
-        | FaultType::ThreePhase
-        | FaultType::ThreePhaseToGround => "danger",
-    }
 }
 
 fn locate_error_message(error: LocateError) -> &'static str {

@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import { AnalysisPage } from "./AnalysisPage";
@@ -13,6 +15,15 @@ import {
   type AnalysisSettings,
   type SettingKey,
 } from "./settings";
+import {
+  fileNameOf,
+  forgetRecording,
+  isRecordingFile,
+  loadRecentRecordings,
+  RECORDING_EXTENSIONS,
+  rememberRecording,
+} from "./recentRecordings";
+import { StartScreen } from "./StartScreen";
 import { useInvoke } from "./useInvoke";
 import type { DurationMarkers, MarkerIndex, TimeBounds } from "./WaveformChart";
 import { WaveformPage, WaveformToolbar } from "./WaveformPage";
@@ -37,9 +48,15 @@ const TABS: { id: ActiveTab; symbol: string; label: string }[] = [
 const DEFAULT_MARKER_HALF_WIDTH_MS = 50;
 /** Debounce for the analysis call while the sample slider or parameters move. */
 const ANALYSIS_DEBOUNCE_MS = 100;
+const APP_TITLE = "DFR Analisis";
 
 function App() {
   const [record, setRecord] = useState<RecordSummary | null>(null);
+  const [recordPath, setRecordPath] = useState<string | null>(null);
+  const [recent, setRecent] = useState(loadRecentRecordings);
+  /** The file being read, so the start screen can show which row is loading. */
+  const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const [selectedFeeder, setSelectedFeeder] = useState("");
   const [activeTab, setActiveTab] = useState<ActiveTab>("waveform");
   const [sample, setSample] = useState(0);
@@ -79,6 +96,8 @@ function App() {
           nominalCurrentAmps: settings.nominalCurrentAmps,
           phaseRatio: settings.phaseRatio,
           groundRatio: settings.groundRatio,
+          eventStartSample: eventRange?.eventStartSample ?? 0,
+          eventEndSample: eventRange?.eventEndSample ?? 0,
         },
       }
       : null,
@@ -101,6 +120,7 @@ function App() {
         groundThresholdAmps: groundThresholdAmps(settings),
         sampleRateHz: record?.sampleRateHz ?? 1,
         lineFrequencyHz: record?.lineFrequencyHz ?? 50,
+        triggerSampleIndex: record?.triggerSampleIndex ?? 0,
         lightningActivity,
         animalCriteriaMet,
       }),
@@ -120,6 +140,7 @@ function App() {
           groundThresholdAmps: groundThresholdAmps(settings),
           sampleRateHz: record.sampleRateHz,
           lineFrequencyHz: record.lineFrequencyHz,
+          triggerSampleIndex: record.triggerSampleIndex,
         })
         : null,
     [animalCriteriaMet, lightningActivity, metrics.data, record, settings],
@@ -157,11 +178,18 @@ function App() {
   async function openRecording() {
     const path = await open({
       multiple: false,
-      filters: [{ name: "Rekaman DFR", extensions: ["zip", "cdf"] }],
+      filters: [{ name: "Rekaman DFR", extensions: RECORDING_EXTENSIONS }],
     });
-    if (typeof path !== "string") return;
+    if (typeof path === "string") await loadRecording(path);
+  }
 
+  async function loadRecording(path: string) {
+    if (!isRecordingFile(path)) {
+      setError(`Format tidak didukung: ${fileNameOf(path)}. Buka file .cdf atau .zip.`);
+      return;
+    }
     setBusy(true);
+    setLoadingPath(path);
     setError("");
     setTimeBounds(null);
     try {
@@ -176,12 +204,85 @@ function App() {
       setSelectedFeeder(summary.feeders[0]?.name ?? "");
       setSample(summary.triggerSampleIndex);
       setLightningActivity("unset");
+      setRecordPath(path);
+      setRecent((previous) => rememberRecording(previous, {
+        path,
+        stationName: summary.stationName,
+        deviceName: summary.deviceName,
+        triggerEpochSeconds: summary.startEpochSecondsLocal + summary.triggerSampleIndex / summary.sampleRateHz,
+        openedAt: Date.now(),
+        lineFrequencyHz: summary.lineFrequencyHz,
+        sampleRateHz: summary.sampleRateHz,
+        sampleCount: summary.sampleCount,
+        analogChannels: summary.channels.filter((channel) => !channel.digital).length,
+        digitalChannels: summary.channels.filter((channel) => channel.digital).length,
+        bays: summary.feeders.map((feeder) => feeder.name),
+      }));
     } catch (reason) {
-      setError(String(reason));
+      setError(`${fileNameOf(path)}: ${String(reason)}`);
     } finally {
       setBusy(false);
+      setLoadingPath(null);
     }
   }
+
+  function closeRecording() {
+    setRecord(null);
+    setRecordPath(null);
+    setSelectedFeeder("");
+    setActiveTab("waveform");
+    setTimeBounds(null);
+    setError("");
+  }
+
+  // Window-level handlers read the latest functions through refs, so they register once.
+  const openRef = useRef(openRecording);
+  const loadRef = useRef(loadRecording);
+  const busyRef = useRef(busy);
+  openRef.current = openRecording;
+  loadRef.current = loadRecording;
+  busyRef.current = busy;
+
+  // Ctrl+O opens a file from any screen, as in other desktop apps.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        if (!busyRef.current) void openRef.current();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // A recording dropped anywhere on the window opens it.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (payload.type === "enter") setDragActive(true);
+        else if (payload.type === "leave") setDragActive(false);
+        else if (payload.type === "drop") {
+          setDragActive(false);
+          const path = payload.paths.find(isRecordingFile) ?? payload.paths[0];
+          if (path && !busyRef.current) void loadRef.current(path);
+        }
+      })
+      .then((stop) => (disposed ? stop() : (unlisten = stop)))
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // The window title names the open file, like other document-based apps.
+  useEffect(() => {
+    getCurrentWindow()
+      .setTitle(recordPath ? `${fileNameOf(recordPath)} – ${APP_TITLE}` : APP_TITLE)
+      .catch(() => undefined);
+  }, [recordPath]);
 
   return (
     <main className="app-shell">
@@ -194,25 +295,27 @@ function App() {
             </svg>
           </div>
           <div>
-            <div className="brand-title">DFR Analisis</div>
+            <div className="brand-title">{APP_TITLE}</div>
             <div className="brand-subtitle">Digital fault recorder</div>
           </div>
         </div>
-        <div className="header-actions">
-          {record && (
-            <div className="record-identity">
+        {record && (
+          <div className="header-actions">
+            <div className="record-identity" title={recordPath ?? undefined}>
               <span>{record.stationName}</span>
               <span className="identity-divider">/</span>
               <span>{record.deviceName}</span>
               <span className="identity-divider">·</span>
               <span>{record.sampleCount.toLocaleString("id-ID")} sampel</span>
             </div>
-          )}
-          <button className="button-primary" onClick={openRecording} disabled={busy}>
-            <span aria-hidden="true">＋</span>
-            {busy ? "Memuat..." : "Buka file DFR"}
-          </button>
-        </div>
+            <button className="button-subtle" onClick={closeRecording} disabled={busy}>
+              Tutup rekaman
+            </button>
+            <button className="button-primary" onClick={openRecording} disabled={busy} title="Ctrl+O">
+              {busy ? "Memuat…" : "Buka file DFR"}
+            </button>
+          </div>
+        )}
       </header>
 
       {error && (
@@ -222,23 +325,21 @@ function App() {
         </div>
       )}
 
+      {dragActive && (
+        <div className="drop-overlay" aria-hidden="true">
+          <span>Lepas untuk membuka rekaman</span>
+        </div>
+      )}
+
       {!record ? (
-        <section className="empty-state">
-          <div className="empty-orbit" aria-hidden="true">
-            <span className="empty-wave wave-one" />
-            <span className="empty-wave wave-two" />
-            <span className="empty-wave wave-three" />
-          </div>
-          <h1>Mulai dari rekaman DFR</h1>
-          <p>
-            Buka file rekaman untuk melihat waveform, indikasi klasifikasi,
-            estimasi lokasi, dan alur analisis penyebab gangguan.
-          </p>
-          <button className="button-primary button-large" onClick={openRecording} disabled={busy}>
-            {busy ? "Memuat rekaman..." : "Pilih file DFR"}
-          </button>
-          <span className="file-hint">Format didukung: .CDF dan .ZIP</span>
-        </section>
+        <StartScreen
+          recent={recent}
+          busy={busy}
+          loadingPath={loadingPath}
+          onOpen={openRecording}
+          onOpenRecent={(path) => void loadRecording(path)}
+          onForget={(path) => setRecent((previous) => forgetRecording(previous, path))}
+        />
       ) : (
         <>
           <nav className="tabbar" aria-label="Bagian aplikasi">
@@ -331,6 +432,14 @@ function App() {
           )}
         </>
       )}
+
+      <footer className="statusbar">
+        <span className={busy ? "status-state busy" : "status-state"}>
+          {busy && loadingPath ? `Memuat ${fileNameOf(loadingPath)}…` : "Siap"}
+        </span>
+        {recordPath && <span className="status-path" title={recordPath}>{recordPath}</span>}
+        <span className="status-keys"><kbd>Ctrl+O</kbd> Buka file</span>
+      </footer>
     </main>
   );
 }

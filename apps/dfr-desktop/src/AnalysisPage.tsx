@@ -41,6 +41,7 @@ import type {
   HarmonicSpectrum,
   RecordSummary,
 } from "./types";
+import { CycleTrendPanel } from "./CycleTrendPanel";
 import "./AnalysisPage.css";
 
 interface AnalysisPageProps {
@@ -69,7 +70,7 @@ const DECISIONS: { key: DecisionKey; title: string; parts: (criteria: Criteria) 
   { key: "neutral", title: "Arus netral (IN) terdeteksi", parts: (c) => [c.neutral] },
   { key: "lightning", title: "Aktivitas petir", parts: (c) => [c.lightning] },
   { key: "ripple", title: "Ripple tegangan tiga fasa", parts: (c) => [c.ripple] },
-  { key: "groundRise", title: "IN dan tegangan fasa 0,6–0,9 pu", parts: (c) => [c.groundDuration, c.phaseVoltageSag] },
+  { key: "groundRise", title: "Kenaikan IN dan tegangan fasa 0,6–0,9 pu", parts: (c) => [c.groundDuration, c.phaseVoltageSag] },
   { key: "brokenConductor", title: "Arus tidak seimbang dan tegangan ≈ 0", parts: (c) => [c.unbalance, c.voltageNearZero] },
   { key: "harmonics", title: "Harmonisa orde 2/4/6 dan THD", parts: (c) => [c.harmonics] },
   { key: "loading", title: "Beban pra-gangguan ≥ 80%", parts: (c) => [c.loading] },
@@ -100,6 +101,13 @@ export function AnalysisPage(props: AnalysisPageProps) {
       <TitleRow {...props} />
       <ControlBar {...props} />
       <ResultStrip {...props} />
+      <CycleTrendPanel
+        record={props.record}
+        feeder={props.record.feeders.find((item) => item.name === props.selectedFeederName) ?? null}
+        metrics={props.metrics}
+        criteria={props.criteria}
+        durationMarkers={props.durationMarkers}
+      />
       <ChannelTable {...props} />
       <div className="eng-bottom">
         <DecisionTable {...props} />
@@ -189,7 +197,7 @@ function ControlBar({
       </div>
 
       <div className="eng-control-row eng-sample-row">
-        <label className="eng-field" title="Titik analisis untuk klasifikasi, harmonisa, dan lokasi: satu siklus yang berakhir di sampel ini">
+        <label className="eng-field" title="Titik analisis untuk klasifikasi gangguan dan lokasi: satu siklus yang berakhir di sampel ini. Harmonisa (Hewan) dihitung pada rentang penanda.">
           <span className="eng-field-label">Sampel</span>
           <NumberInput
             className="eng-sample-number"
@@ -233,55 +241,42 @@ function ControlBar({
   );
 }
 
-function ResultStrip({ analysis, record, sample, settings, tree, likelihood, metrics }: AnalysisPageProps) {
-  const topCauses = metrics && likelihood
-    ? likelihood.ranked.filter((cause) => cause.percent >= 1).slice(0, 3)
-    : [];
+/** The three answers of the analysis in one band; the full ranking sits further down. */
+function ResultStrip({ analysis, record, tree, likelihood }: AnalysisPageProps) {
+  const cause = tree.activeOutcome;
+  const causePercent = cause ? likelihood?.percent[cause] : undefined;
+  const location = analysis?.location;
 
   return (
-    <section className="eng-kpis" aria-label="Hasil analisis">
-      <article className={`panel eng-kpi severity-${analysis?.severity ?? "pending"}`}>
-        <span className="eng-kpi-label">Jenis gangguan</span>
-        <strong>{analysis?.faultType ?? (record.feeders.length ? "Menghitung..." : "—")}</strong>
-        <span className="eng-kpi-sub">
-          Pickup fasa {formatNumber(phaseThresholdAmps(settings), 0)} A · pickup IN {formatNumber(groundThresholdAmps(settings), 0)} A · sampel {formatNumber(sample, 0)}
-        </span>
-      </article>
-      <article className="panel eng-kpi">
-        <span className="eng-kpi-label">Estimasi lokasi</span>
-        {analysis?.location ? (
-          <>
-            <strong>{formatNumber(analysis.location.distanceKm, 2)} km</strong>
-            <span className={analysis.location.outsideLine ? "eng-kpi-sub eng-warning" : "eng-kpi-sub"}>
-              {formatNumber(analysis.location.percentOfLine, 1)}% panjang saluran
-              {analysis.location.outsideLine ? " · di luar saluran" : ""} · reaktansi satu sisi, tanpa k0
-            </span>
-          </>
+    <section className="panel eng-result" aria-label="Hasil analisis">
+      <div className="eng-result-item">
+        <span className="eng-result-label">Jenis gangguan</span>
+        <strong>{analysis?.faultType ?? (record.feeders.length ? "Menghitung…" : "—")}</strong>
+      </div>
+      <div className="eng-result-item">
+        <span className="eng-result-label">Lokasi gangguan</span>
+        {location ? (
+          <strong>
+            {formatNumber(location.distanceKm, 2)} km
+            <small className={location.outsideLine ? "eng-warning" : undefined}>
+              {formatNumber(location.percentOfLine, 1)}% saluran{location.outsideLine ? ", di luar saluran" : ""}
+            </small>
+          </strong>
         ) : (
-          <span className="eng-kpi-sub">{analysis?.locationMessage ?? "—"}</span>
+          <span className="eng-result-note">{analysis?.locationMessage ?? "—"}</span>
         )}
-      </article>
-      <article className="panel eng-kpi">
-        <span className="eng-kpi-label">Penyebab menurut flowchart</span>
-        <strong>{tree.activeOutcome ? CAUSE_LABELS[tree.activeOutcome] : "Belum dapat ditentukan"}</strong>
-        <span className="eng-kpi-sub">
-          {tree.activeOutcome ? "Semua kriteria pada jalur terpenuhi" : "Sebagian kriteria belum memiliki data"}
-        </span>
-      </article>
-      <article className="panel eng-kpi">
-        <span className="eng-kpi-label">Kemungkinan penyebab</span>
-        {topCauses.length > 0 ? (
-          <span className="eng-kpi-causes">
-            {topCauses.map((cause, index) => (
-              <span key={cause.key} data-rank={index}>
-                {cause.label} <b>{formatLikelihood(cause.percent)}</b>
-              </span>
-            ))}
-          </span>
+      </div>
+      <div className="eng-result-item">
+        <span className="eng-result-label">Penyebab (flowchart)</span>
+        {cause ? (
+          <strong>
+            {CAUSE_LABELS[cause]}
+            {causePercent !== undefined && <small>skor {formatLikelihood(causePercent)}</small>}
+          </strong>
         ) : (
-          <span className="eng-kpi-sub">Menunggu pengukuran</span>
+          <span className="eng-result-note">Belum dapat ditentukan: sebagian kriteria belum ada data</span>
         )}
-      </article>
+      </div>
     </section>
   );
 }
@@ -460,8 +455,7 @@ function CauseRanking({ likelihood, tree, metrics }: AnalysisPageProps) {
         <p className="eng-empty">Menunggu pengukuran.</p>
       )}
       <p className="eng-footnote">
-        Hasil ini indikasi awal berbasis ambang, bukan keputusan proteksi. Durasi IN 0,6–0,9 pu
-        dihitung dari seluruh rekaman. Peluang dan persentase adalah skor keyakinan berbasis
+        Indikasi berbasis ambang, bukan keputusan proteksi. Persentase adalah skor keyakinan
         aturan, bukan probabilitas statistik.
       </p>
     </section>

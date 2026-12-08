@@ -3,7 +3,8 @@ import type { ChartData, ChartOptions } from "chart.js";
 import { Bar } from "react-chartjs-2";
 import {
   GROUND_IN_MIN_DURATION_MS,
-  GROUND_IN_RANGE_PU,
+  GROUND_RISE_FACTOR,
+  GROUND_RISE_FLOOR_RATIO,
   voltagePerUnit,
   type Criteria,
   type Criterion,
@@ -212,17 +213,9 @@ function LightningIndicatorsPanel({
         </div>
         <div
           className="lightning-item lightning-subitem"
-          title="Siklus berturut-turut terpanjang di seluruh rekaman dengan puncak IN ≥ ambang"
+          title={`Siklus berturut-turut terpanjang di seluruh rekaman dengan IN ≥ ${formatNumber(duration?.thresholdAmps, 1)} ${unit} (${GROUND_RISE_FACTOR}× IN pra-trigger ${formatNumber(duration?.baselineAmps, 1)} ${unit}, minimal ${formatNumber(GROUND_RISE_FLOOR_RATIO * 100, 0)}% In), hanya saat ketiga arus fasa masih mengalir · syarat ≥${GROUND_IN_MIN_DURATION_MS} ms`}
         >
-          <dt>Durasi ≥ {formatNumber(groundThreshold, 0)} {unit}</dt>
-          <dd>{duration?.hasData ? `${formatNumber(duration.presenceDurationMs, 0)} ms` : "—"}</dd>
-          <span />
-        </div>
-        <div
-          className="lightning-item lightning-subitem"
-          title={`Siklus berturut-turut terpanjang di seluruh rekaman dengan IN ${GROUND_IN_RANGE_PU[0]}–${GROUND_IN_RANGE_PU[1]} pu nominal · syarat ≥${GROUND_IN_MIN_DURATION_MS} ms · IN maks ${formatNumber(duration?.maximumPu)} pu RMS`}
-        >
-          <dt>Durasi {formatNumber(GROUND_IN_RANGE_PU[0], 1)}–{formatNumber(GROUND_IN_RANGE_PU[1], 1)} pu</dt>
+          <dt>Durasi IN naik</dt>
           <dd>{duration?.hasData ? `${formatNumber(duration.durationMs, 0)} ms` : "—"}</dd>
           <MeasurementStatus criterion={criteria.groundDuration} />
         </div>

@@ -12,7 +12,10 @@ export type LightningActivity = "unset" | "yes" | "no";
 /** "unknown" when the recording cannot decide the criterion. */
 export type CriterionState = "yes" | "no" | "unknown";
 
-export const GROUND_IN_RANGE_PU = [0.6, 0.9] as const;
+/** "Kenaikan IN": IN fundamental at least this many times its pre-fault value… */
+export const GROUND_RISE_FACTOR = 3;
+/** …and at least this share of nominal current, so noise on a near-zero IN does not count. */
+export const GROUND_RISE_FLOOR_RATIO = 0.05;
 export const GROUND_IN_MIN_DURATION_MS = 120;
 export const PHASE_VOLTAGE_RANGE_PU = [0.6, 0.9] as const;
 /** "Mendekati nol": phase current vs nominal, phase voltage vs pre-fault. */
@@ -29,8 +32,10 @@ export interface CriteriaSettings {
   groundThresholdAmps: number;
   sampleRateHz: number;
   lineFrequencyHz: number;
+  /** Cycles before the trigger are the pre-fault reference of the IN rise check. */
+  triggerSampleIndex: number;
   lightningActivity: LightningActivity;
-  /** Backend one-cycle harmonic check on the faulted phase; null when it cannot be judged. */
+  /** Backend harmonic check on the faulted phase over the markers; null when it cannot be judged. */
   animalCriteriaMet: boolean | null;
 }
 
@@ -43,13 +48,20 @@ export interface Criterion {
   state: CriterionState;
 }
 
-export interface GroundInRangeDuration {
-  /** Longest run of consecutive cycles with IN inside GROUND_IN_RANGE_PU, in ms. */
+export interface GroundRiseDuration {
+  /**
+   * Longest run of consecutive cycles, anywhere in the recording, with IN at or above
+   * thresholdAmps while all three phase currents still flow, in ms.
+   */
   durationMs: number;
-  /** Longest run of consecutive cycles with IN peak at or above the detection threshold, in ms. */
-  presenceDurationMs: number;
-  /** Highest per-cycle IN fundamental RMS over the recording, in pu of nominal current. */
-  maximumPu: number | null;
+  /** Where that longest run lies, in whole cycles from the start of the recording. */
+  run: { startCycle: number; cycleCount: number } | null;
+  /** Per cycle: a phase current had fallen near zero (a pole open), so the cycle is not counted. */
+  poleOpenByCycle: boolean[];
+  /** IN before the fault: median per-cycle IN over the cycles before the trigger. */
+  baselineAmps: number;
+  /** IN fundamental RMS that counts as risen: GROUND_RISE_FACTOR × pre-fault, at least GROUND_RISE_FLOOR_RATIO × In. */
+  thresholdAmps: number;
   hasData: boolean;
 }
 
@@ -58,9 +70,9 @@ export interface Criteria {
   neutral: Criterion & { peakAmps: number | null };
   lightning: Criterion;
   ripple: Criterion;
-  groundDuration: Criterion & { duration: GroundInRangeDuration | null };
+  groundDuration: Criterion & { duration: GroundRiseDuration | null };
   phaseVoltageSag: Criterion;
-  /** POHON: IN 0,6–0,9 pu long enough, and a phase voltage at 0,6–0,9 pu. */
+  /** POHON: IN risen above its pre-fault value long enough, and a phase voltage at 0,6–0,9 pu. */
   groundRise: Criterion;
   unbalance: Criterion & { maximumUnbalancePercent: number | null; lowCurrentPhases: string[] };
   voltageNearZero: Criterion;
@@ -87,55 +99,82 @@ function maximumOf(values: (number | null)[]) {
   return present.length > 0 ? Math.max(...present) : null;
 }
 
+export function median(values: (number | null)[]) {
+  const present = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
+  if (present.length === 0) return null;
+  const middle = Math.floor(present.length / 2);
+  return present.length % 2 === 1 ? present[middle] : (present[middle - 1] + present[middle]) / 2;
+}
+
 function cycleDurationMs(sampleRateHz: number, lineFrequencyHz: number) {
   return (Math.round(sampleRateHz / lineFrequencyHz) / sampleRateHz) * 1000;
 }
 
-function longestRunMs(
-  values: (number | null)[],
-  matches: (value: number) => boolean,
-  cycleMs: number,
-) {
-  let currentRun = 0;
-  let longestRun = 0;
-  for (const value of values) {
-    if (value !== null && matches(value)) {
-      currentRun += 1;
-      longestRun = Math.max(longestRun, currentRun);
-    } else {
-      currentRun = 0;
+/** The longest stretch of consecutive values that match, as its first index and length. */
+function longestRun(values: (number | null)[], matches: (value: number) => boolean) {
+  let best: { startCycle: number; cycleCount: number } | null = null;
+  let start = 0;
+  let length = 0;
+  for (const [index, value] of values.entries()) {
+    if (value === null || !matches(value)) {
+      length = 0;
+      continue;
     }
+    if (length === 0) start = index;
+    length += 1;
+    if (!best || length > best.cycleCount) best = { startCycle: start, cycleCount: length };
   }
-  return longestRun * cycleMs;
+  return best;
 }
 
 /**
- * Scans the whole recording (not just the duration markers, which default to ±50 ms around
- * the trigger: shorter than the 120 ms needed) per cycle for the longest stretch with IN
- * inside 0,6–0,9 pu of nominal, and the longest stretch with IN present at all.
+ * "Ada kenaikan IN pada durasi ≥120 ms": the longest stretch of whole cycles in which IN stays
+ * risen above its pre-fault value. Scans the whole recording, not just the duration markers
+ * (which default to ±50 ms around the trigger: shorter than the 120 ms needed).
+ *
+ * The pre-fault values come from the cycles before the trigger, so moving the markers does not
+ * change them. Counting stops once a phase current falls near zero: after a pole opens, IN
+ * comes from the open-pole unbalance, not from the fault.
  */
-export function groundInRangeDuration(
+export function groundRiseDuration(
   metrics: ChecklistMetrics,
-  settings: Pick<CriteriaSettings, "nominalCurrentAmps" | "groundThresholdAmps" | "sampleRateHz" | "lineFrequencyHz">,
-): GroundInRangeDuration {
+  settings: Pick<CriteriaSettings, "nominalCurrentAmps" | "sampleRateHz" | "lineFrequencyHz" | "triggerSampleIndex">,
+): GroundRiseDuration {
+  const samplesPerCycle = Math.round(settings.sampleRateHz / settings.lineFrequencyHz);
+  const preTriggerCycles = samplesPerCycle > 0
+    ? Math.floor(settings.triggerSampleIndex / samplesPerCycle)
+    : 0;
+  const beforeTrigger = (values: (number | null)[]) => median(values.slice(0, preTriggerCycles));
+
   const rmsByCycle = metrics.groundFundamentalRmsByCycleFullRecord;
-  const low = settings.nominalCurrentAmps * GROUND_IN_RANGE_PU[0];
-  const high = settings.nominalCurrentAmps * GROUND_IN_RANGE_PU[1];
-  const cycleMs = cycleDurationMs(settings.sampleRateHz, settings.lineFrequencyHz);
-  const maximumRms = maximumOf(rmsByCycle);
+  const baselineAmps = beforeTrigger(rmsByCycle) ?? metrics.ground.baselineRms;
+  const thresholdAmps = Math.max(
+    GROUND_RISE_FACTOR * baselineAmps,
+    GROUND_RISE_FLOOR_RATIO * settings.nominalCurrentAmps,
+  );
+
+  const phases = metrics.currentFundamentalRmsByCycleFullRecord;
+  const phaseBaselines = phases.map(beforeTrigger);
+  const poleOpenByCycle = rmsByCycle.map((_, cycle) =>
+    phases.some((series, index) => {
+      const baseline = phaseBaselines[index];
+      if (baseline === null || baseline <= Number.EPSILON) return false;
+      const value = series[cycle];
+      return value === null || value < NEAR_ZERO_RATIO * baseline;
+    }),
+  );
+  const run = longestRun(
+    rmsByCycle.map((rms, cycle) => (poleOpenByCycle[cycle] ? null : rms)),
+    (rms) => rms >= thresholdAmps,
+  );
 
   return {
-    durationMs: longestRunMs(rmsByCycle, (rms) => rms >= low && rms <= high, cycleMs),
-    presenceDurationMs: longestRunMs(
-      rmsByCycle,
-      (rms) => rms * Math.SQRT2 >= settings.groundThresholdAmps,
-      cycleMs,
-    ),
-    maximumPu:
-      maximumRms === null || settings.nominalCurrentAmps <= Number.EPSILON
-        ? null
-        : maximumRms / settings.nominalCurrentAmps,
-    hasData: maximumRms !== null,
+    durationMs: (run?.cycleCount ?? 0) * cycleDurationMs(settings.sampleRateHz, settings.lineFrequencyHz),
+    run,
+    poleOpenByCycle,
+    baselineAmps,
+    thresholdAmps,
+    hasData: Number.isFinite(baselineAmps) && maximumOf(rmsByCycle) !== null,
   };
 }
 
@@ -229,9 +268,9 @@ function describeCriteria(settings: CriteriaSettings) {
     change: ["Perubahan arus/tegangan", `|ΔRMS| ≥ ${formatNumber(settings.changeThresholdPercent, 1)}% pada salah satu kanal`],
     neutral: ["Arus netral IN", `Puncak IN ≥ ${formatQuantity(settings.groundThresholdAmps, "A", 0)}`],
     ripple: ["Ripple tiga fasa serentak", `Ketiga fasa ≥ ${formatNumber(settings.rippleThresholdPercent, 1)}% pada siklus yang sama`],
-    groundDuration: ["IN 0,6–0,9 pu berturut-turut", `≥ ${GROUND_IN_MIN_DURATION_MS} ms (dicari di seluruh rekaman)`],
+    groundDuration: ["Durasi kenaikan IN", `IN ≥ ${GROUND_RISE_FACTOR}× pra-trigger (min. ${GROUND_RISE_FLOOR_RATIO * 100}% In) selama ≥ ${GROUND_IN_MIN_DURATION_MS} ms saat ketiga arus fasa masih mengalir`],
     phaseVoltageSag: ["Tegangan fasa 0,6–0,9 pu", "Salah satu fasa 0,6–0,9 pu"],
-    groundRise: ["IN dan tegangan 0,6–0,9 pu", `IN ≥ ${GROUND_IN_MIN_DURATION_MS} ms dan tegangan fasa 0,6–0,9 pu`],
+    groundRise: ["Kenaikan IN dan tegangan 0,6–0,9 pu", `IN naik ≥ ${GROUND_IN_MIN_DURATION_MS} ms dan tegangan fasa 0,6–0,9 pu`],
     unbalance: ["Ketidakseimbangan arus", `≥ ${UNBALANCE_THRESHOLD_PERCENT}% dengan satu fasa ≤ ${nearZeroPercent}% In`],
     voltageNearZero: ["Tegangan fasa mendekati nol", `Fasa berarus ≈ 0 bertegangan ≤ ${nearZeroPu} pu`],
     brokenConductor: ["Arus tidak seimbang dan tegangan ≈ 0", `Ketidakseimbangan ≥ ${UNBALANCE_THRESHOLD_PERCENT}%, fasa ≤ ${nearZeroPercent}% In, tegangan ≤ ${nearZeroPu} pu`],
@@ -271,7 +310,7 @@ export function evaluateCriteria(
         : settings.animalCriteriaMet
           ? "Terpenuhi pada fasa terganggu"
           : "Tidak terpenuhi",
-    requirement: `Gangguan 1 fasa-tanah; H2/H4/H6 ≥ ${HARMONIC_ORDER_THRESHOLD_PERCENT}% dan THD ≥ ${THD_THRESHOLD_PERCENT}%`,
+    requirement: `Gangguan 1 fasa-tanah; arus fasa terganggu pada rentang penanda: H2/H4/H6 ≥ ${HARMONIC_ORDER_THRESHOLD_PERCENT}% dan THD ≥ ${THD_THRESHOLD_PERCENT}%`,
     state: stateOf(settings.animalCriteriaMet),
   };
 
@@ -305,7 +344,7 @@ export function evaluateCriteria(
 
   const strongestRipple = strongestSimultaneousRipple(metrics);
 
-  const duration = groundInRangeDuration(metrics, settings);
+  const duration = groundRiseDuration(metrics, settings);
   const voltagesPu = metrics.voltage.map(voltagePerUnit);
   const comparableVoltages = voltagesPu.filter((value): value is number => value !== null);
   const sagDetected = comparableVoltages.some(
@@ -324,7 +363,7 @@ export function evaluateCriteria(
     ...describe(
       "groundDuration",
       duration.hasData
-        ? `${formatNumber(duration.durationMs, 0)} ms (IN maks ${formatNumber(duration.maximumPu, 2)} pu)`
+        ? `${formatNumber(duration.durationMs, 0)} ms (IN pra ${formatQuantity(duration.baselineAmps, "A", 1)}, ambang ${formatQuantity(duration.thresholdAmps, "A", 1)})`
         : "—",
       stateOf(duration.hasData ? duration.durationMs >= GROUND_IN_MIN_DURATION_MS : null),
     ),

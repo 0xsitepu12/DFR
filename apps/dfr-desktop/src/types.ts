@@ -60,6 +60,10 @@ export interface ChecklistMetrics {
   groundFundamentalRmsByCycle: (number | null)[];
   /** IN fundamental RMS per cycle over the whole recording (not limited to the markers). */
   groundFundamentalRmsByCycleFullRecord: (number | null)[];
+  /** IR, IS, IT fundamental RMS per cycle over the whole recording. */
+  currentFundamentalRmsByCycleFullRecord: (number | null)[][];
+  /** VR, VS, VT fundamental RMS per cycle over the whole recording. */
+  voltageFundamentalRmsByCycleFullRecord: (number | null)[][];
 }
 
 export interface HarmonicSpectrum {
@@ -96,7 +100,8 @@ export interface ChannelRmsChange {
 export interface AnalysisSummary {
   faultType: string;
   animalCriteriaMet: boolean | null;
-  severity: "normal" | "warning" | "danger";
+  /** IR, IS or IT of a single-phase-to-ground fault: the channel whose harmonics decide HEWAN. */
+  faultedCurrentChannel: string | null;
   location: LocationSummary | null;
   locationMessage: string | null;
 }

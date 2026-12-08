@@ -4,6 +4,7 @@ use dfr_core::analysis::{
 };
 use dfr_core::model::AnalogChannel;
 use serde::Serialize;
+use std::ops::RangeInclusive;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,8 +19,13 @@ pub(super) struct ChecklistMetrics {
     pub(super) ground_fundamental_magnitude_by_cycle: Vec<Option<f64>>,
     pub(super) ground_fundamental_rms_by_cycle: Vec<Option<f64>>,
     /// Per-cycle IN fundamental RMS over the whole recording, independent of the duration
-    /// markers, so the "IN 0.6–0.9 pu for ≥120 ms" check sees the full disturbance.
+    /// markers, so the "IN risen for ≥120 ms" check sees the full disturbance.
     pub(super) ground_fundamental_rms_by_cycle_full_record: Vec<Option<f64>>,
+    /// Per-cycle fundamental RMS of IR, IS and IT over the whole recording, so that check can
+    /// stop counting once a pole has opened.
+    pub(super) current_fundamental_rms_by_cycle_full_record: Vec<Vec<Option<f64>>>,
+    /// Per-cycle fundamental RMS of VR, VS and VT over the whole recording, for the trend chart.
+    pub(super) voltage_fundamental_rms_by_cycle_full_record: Vec<Vec<Option<f64>>>,
 }
 
 #[derive(Serialize)]
@@ -228,43 +234,40 @@ pub(super) fn measure_harmonic_content(
     Ok((harmonic_percent, thd_percent))
 }
 
+/// The phase current of a single-phase-to-ground fault; `None` for any other fault type.
+pub(super) fn faulted_phase(fault_type: &FaultType) -> Option<Phase> {
+    match fault_type {
+        FaultType::SinglePhaseToGround(phase) => Some(*phase),
+        _ => None,
+    }
+}
+
+/// HEWAN: a single-phase-to-ground fault whose faulted phase current carries H2, H4 and H6
+/// ≥ 3% and THD ≥ 20% over the marker range: the same range and numbers as the harmonic
+/// spectrum the views show.
 pub(super) fn animal_criteria_met(
     fault_type: &FaultType,
     currents: &PhaseCurrents,
-    sample_rate_hz: f64,
-    line_frequency_hz: f64,
-    at_sample: usize,
+    samples_per_cycle: usize,
+    event: RangeInclusive<usize>,
 ) -> Result<Option<bool>, String> {
-    let phase = match fault_type {
-        FaultType::SinglePhaseToGround(phase) => *phase,
-        _ => return Ok(Some(false)),
+    let Some(phase) = faulted_phase(fault_type) else {
+        return Ok(Some(false));
     };
-    if !sample_rate_hz.is_finite()
-        || sample_rate_hz <= 0.0
-        || !line_frequency_hz.is_finite()
-        || line_frequency_hz <= 0.0
-    {
-        return Err("Frekuensi rekaman tidak valid untuk klasifikasi penyebab.".to_string());
-    }
-
-    let samples_per_cycle = (sample_rate_hz / line_frequency_hz).round() as usize;
     if samples_per_cycle == 0 {
         return Ok(None);
     }
-    let Some(end_sample) = at_sample.checked_add(1) else {
-        return Ok(None);
-    };
-    let Some(start_sample) = end_sample.checked_sub(samples_per_cycle) else {
-        return Ok(None);
-    };
     let phase_current = match phase {
         Phase::R => currents.ir,
         Phase::S => currents.is,
         Phase::T => currents.it,
     };
-    let Some(samples) = phase_current.get(start_sample..end_sample) else {
+    let Some(samples) = phase_current.get(event) else {
         return Ok(None);
     };
+    if samples.len() < samples_per_cycle {
+        return Ok(None);
+    }
 
     let highest_order = MAX_HARMONIC_ORDER.min((samples_per_cycle - 1) / 2);
     if highest_order < 6 {
@@ -484,9 +487,8 @@ mod tests {
             animal_criteria_met(
                 &FaultType::SinglePhaseToGround(Phase::T),
                 &currents,
-                1000.0,
-                10.0,
-                samples_per_cycle - 1,
+                samples_per_cycle,
+                0..=samples_per_cycle - 1,
             )
             .expect("valid harmonic data should be classified"),
             Some(true)
@@ -495,9 +497,8 @@ mod tests {
             animal_criteria_met(
                 &FaultType::SinglePhase(Phase::T),
                 &currents,
-                1000.0,
-                10.0,
-                samples_per_cycle - 1,
+                samples_per_cycle,
+                0..=samples_per_cycle - 1,
             )
             .expect("valid harmonic data should be classified"),
             Some(false)
@@ -528,9 +529,8 @@ mod tests {
             animal_criteria_met(
                 &FaultType::SinglePhaseToGround(Phase::T),
                 &currents,
-                1000.0,
-                10.0,
-                samples_per_cycle - 1,
+                samples_per_cycle,
+                0..=samples_per_cycle - 1,
             )
             .expect("valid harmonic data should be classified"),
             Some(false)
@@ -561,9 +561,8 @@ mod tests {
             animal_criteria_met(
                 &FaultType::SinglePhaseToGround(Phase::T),
                 &currents,
-                1000.0,
-                10.0,
-                samples_per_cycle - 1,
+                samples_per_cycle,
+                0..=samples_per_cycle - 1,
             )
             .expect("valid harmonic data should be classified"),
             Some(false)

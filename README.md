@@ -20,8 +20,11 @@ DFR/
 │       │   ├── causeLikelihood.ts      # persentase kemungkinan tiap penyebab
 │       │   ├── WaveformPage.tsx        # tab Grafik
 │       │   ├── AnalysisPage.tsx        # tab Analisis (tabel mode engineer)
+│       │   ├── CycleTrendPanel.tsx     # tren arus fasa, IN & tegangan per siklus (tab Analisis)
+│       │   ├── StartScreen.tsx         # layar awal: daftar rekaman terakhir dan detailnya
+│       │   ├── recentRecordings.ts     # daftar rekaman terakhir di localStorage
 │       │   ├── AnalysisFlowchart.tsx   # tab Alur analisis (diagram)
-│       │   └── formatters.ts, types.ts, NumberInput.tsx, LightningToggle.tsx, WaveformChart.tsx
+│       │   └── formatters.ts, timeAxis.ts, types.ts, NumberInput.tsx, LightningToggle.tsx, WaveformChart.tsx
 │       └── src-tauri/src/      # backend
 │           ├── lib.rs                  # command Tauri + validasi bersama
 │           └── measurements.rs         # RMS, ripple, harmonisa, kriteria hewan
@@ -138,10 +141,12 @@ variasi skema yang belum tercakup.
 
 ## Tab aplikasi
 
+Sebelum rekaman dibuka, aplikasi menampilkan daftar rekaman terakhir (trigger, gardu, perangkat, bay, sampling, durasi, file) dengan panel detail. Buka file lewat tombol **Buka file…**, Ctrl+O, klik dua kali pada daftar, atau seret file `.cdf` / `.cdf.zip` ke jendela. Status bar di bawah menampilkan path file yang terbuka.
+
 | Tab | Isi |
 | --- | --- |
 | **Grafik** | Waveform tegangan, arus, dan IN per feeder dengan dua penanda rentang kejadian. Di sampingnya ada indikator petir (IN, durasi IN, ripple) dan spektrum harmonisa orde 2–10 + THD. |
-| **Analisis** | Halaman padat untuk engineer. Baris atas berisi parameter: feeder, panjang saluran, X1, In, rasio pickup fasa/tanah, ambang perubahan dan ripple, input petir, serta titik sampel. Di bawahnya: ringkasan klasifikasi, lokasi, penyebab, dan kemungkinan; tabel per kanal (RMS pra/kejadian, Δ, Kej/Pra, ripple, THD, H2/H4/H6, sel melewati ambang disorot); tabel keputusan flowchart (terukur, syarat, P(Ya), hasil); dan peringkat penyebab. |
+| **Analisis** | Halaman padat untuk engineer. Baris atas berisi parameter: feeder, panjang saluran, X1, In, rasio pickup fasa/tanah, ambang perubahan dan ripple, input petir, serta titik sampel. Di bawahnya: satu baris hasil (jenis gangguan, lokasi, penyebab menurut flowchart dengan skornya); tren per siklus seluruh rekaman dalam tiga grafik dengan tombol zoom + / − yang sinkron (arus fasa skala log dengan saat kutub terbuka; arus netral IN dalam ampere dengan periode kenaikan yang dihitung, ambang, dan nilai pra-trigger; tegangan pu dengan pita 0,6–0,9 pu); tabel per kanal (RMS pra/kejadian, Δ, Kej/Pra, ripple, THD, H2/H4/H6, sel melewati ambang disorot); tabel keputusan flowchart (terukur, syarat, P(Ya), hasil); dan peringkat penyebab. |
 | **Alur analisis** | Diagram flowchart penyebab gangguan, dengan jalur aktif, nilai ukur di tiap kotak, dan persentase tiap penyebab. |
 
 Parameter, input petir, dan rentang penanda dipakai bersama oleh ketiga tab.
@@ -159,9 +164,9 @@ Diagram di atas adalah referensi domain. Aplikasi mengevaluasinya sebagai beriku
 | Terdapat IN? | Puncak IN fundamental ≥ rasio tanah × In |
 | Aktivitas petir? | Input manual "Ya" |
 | Ripple 3 fasa? | Ketiga fasa tegangan ≥ 10% pada siklus yang sama |
-| IN & tegangan 0,6–0,9 pu? | IN 0,6–0,9 pu In selama ≥ 120 ms (dicari di seluruh rekaman) **dan** salah satu tegangan fasa 0,6–0,9 pu pra |
+| Kenaikan IN & tegangan 0,6–0,9 pu? | IN fundamental ≥ 3× IN sebelum trigger (median, minimal 5% In) selama ≥ 120 ms berturut-turut, dicari di seluruh rekaman dan hanya selama ketiga arus fasa masih mengalir (≥ 10% arus sebelum trigger; setelah kutub PMT membuka, IN berasal dari ketidakseimbangan, bukan gangguan) **dan** salah satu tegangan fasa 0,6–0,9 pu pra |
 | Unbalance & tegangan ≈ 0? | Unbalance arus ≥ 10% dengan fasa ≤ 10% In, **dan** fasa itu bertegangan ≤ 0,1 pu |
-| Harmonik 2/4/6 & THD? | Gangguan 1 fasa-tanah, H2/H4/H6 ≥ 3% dan THD ≥ 20% pada arus fasa terganggu (dihitung otomatis di backend) |
+| Harmonik 2/4/6 & THD? | Gangguan 1 fasa-tanah, H2/H4/H6 ≥ 3% dan THD ≥ 20% pada arus fasa terganggu di rentang penanda (dihitung di backend, angka sama dengan spektrum harmonisa) |
 | Beban ≥ 80% pra-gangguan? | Salah satu arus fasa pra ≥ 80% In |
 
 Jalur: tanpa perubahan → **NSF**. Ada IN → petir **atau** ripple → **PETIR**; jika keduanya tidak,

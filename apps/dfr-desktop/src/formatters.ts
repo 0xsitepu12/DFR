@@ -23,10 +23,12 @@ export function channelColor(channelName: string) {
   return CHANNEL_COLORS[channelPrefix(channelName).toUpperCase()] ?? "#0284c7";
 }
 
-/** Indonesian number formatting; "—" when there is no finite value. */
+/** Indonesian number formatting with a true minus sign; "—" when there is no finite value. */
 export function formatNumber(value: number | null | undefined, maximumFractionDigits = 2) {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return value.toLocaleString("id-ID", { maximumFractionDigits });
+  const text = value.toLocaleString("id-ID", { maximumFractionDigits });
+  // A value that rounds to zero is "0", not "-0".
+  return text.replace(/^-(0(,0+)?)$/, "$1").replace("-", "−");
 }
 
 /** A measured quantity with its unit; volts above 1 kV are shown in kV. */
@@ -57,12 +59,8 @@ export function formatMsFromTrigger(milliseconds: number, digits = 0) {
   return `${rounded > 0 ? "+" : "−"}${formatNumber(Math.abs(rounded), digits)} ms`;
 }
 
-/** Compact axis value ("20k", "−1,5M"), with a true minus sign to match the time axis. */
+/** Compact axis value: "20k", "−1,5M". */
 export function formatWaveformAxisValue(value: number) {
-  return compactAxisValue(value).replace("-", "−");
-}
-
-function compactAxisValue(value: number) {
   const magnitude = Math.abs(value);
   const compactUnits = [
     { threshold: 1e12, divisor: 1e12, suffix: "T" },

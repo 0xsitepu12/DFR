@@ -1,6 +1,6 @@
 import {
   GROUND_IN_MIN_DURATION_MS,
-  groundInRangeDuration,
+  groundRiseDuration,
   LOADING_THRESHOLD_PERCENT,
   NEAR_ZERO_RATIO,
   PHASE_VOLTAGE_RANGE_PU,
@@ -32,7 +32,7 @@ export interface CauseLikelihood {
 
 interface CauseLikelihoodInput {
   metrics: ChecklistMetrics | null;
-  /** Backend one-cycle harmonic (animal) check; null when it cannot be judged. */
+  /** Backend harmonic (animal) check on the faulted phase over the markers; null when it cannot be judged. */
   animalCriteriaMet: boolean | null;
   lightningActivity: LightningActivity;
   changeThresholdPercent: number;
@@ -41,6 +41,7 @@ interface CauseLikelihoodInput {
   groundThresholdAmps: number;
   sampleRateHz: number;
   lineFrequencyHz: number;
+  triggerSampleIndex: number;
 }
 
 /** About 75% at 1.2× the threshold, 92% at 1.5×; 21% at 0.8×, 2% at 0.5×. */
@@ -89,6 +90,7 @@ function decisionChances({
   groundThresholdAmps,
   sampleRateHz,
   lineFrequencyHz,
+  triggerSampleIndex,
 }: CauseLikelihoodInput): Record<DecisionKey, number | null> {
   const harmonics =
     animalCriteriaMet === true
@@ -141,12 +143,12 @@ function decisionChances({
   const bestRipple = maximum(weakestPhaseRipple);
   const ripple = bestRipple === null ? null : aboveThreshold(bestRipple, rippleThresholdPercent);
 
-  // POHON: IN inside 0,6–0,9 pu long enough, and a phase voltage inside 0,6–0,9 pu.
-  const groundDuration = groundInRangeDuration(metrics, {
+  // POHON: IN risen above its pre-fault value long enough, and a phase voltage inside 0,6–0,9 pu.
+  const groundDuration = groundRiseDuration(metrics, {
     nominalCurrentAmps,
-    groundThresholdAmps,
     sampleRateHz,
     lineFrequencyHz,
+    triggerSampleIndex,
   });
   const durationChance = groundDuration.hasData
     ? aboveThreshold(groundDuration.durationMs, GROUND_IN_MIN_DURATION_MS)

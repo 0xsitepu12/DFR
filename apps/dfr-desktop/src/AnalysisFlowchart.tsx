@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatLikelihood, type CauseLikelihood } from "./causeLikelihood";
 import {
   GROUND_IN_MIN_DURATION_MS,
+  GROUND_RISE_FACTOR,
   LOADING_THRESHOLD_PERCENT,
   voltagePerUnit,
   type Criteria,
@@ -41,23 +42,28 @@ interface AnalysisFlowchartProps {
   sampleRateHz: number;
 }
 
-function maximumHarmonicPercent(spectrum: HarmonicSpectrum | null, order: number): number | null {
-  if (!spectrum) return null;
-  const orderIndex = spectrum.harmonicOrders.indexOf(order);
-  if (orderIndex < 0) return null;
-
-  const values = spectrum.current
-    .map((channel) => channel.harmonicPercent[orderIndex])
-    .filter((value): value is number => value !== null && Number.isFinite(value));
-  return values.length > 0 ? Math.max(...values) : null;
+/**
+ * The current channels whose harmonics the HEWAN box shows: the faulted phase the backend
+ * judged, when there is one; otherwise the highest of the three phases.
+ */
+function harmonicCurrents(spectrum: HarmonicSpectrum, faultedChannel: string | null) {
+  const faulted = spectrum.current.filter((channel) => channel.name === faultedChannel);
+  return faulted.length > 0 ? faulted : spectrum.current;
 }
 
-function maximumThdPercent(spectrum: HarmonicSpectrum | null): number | null {
-  if (!spectrum) return null;
-  const values = spectrum.current
-    .map((channel) => channel.thdPercent)
-    .filter((value): value is number => value !== null && Number.isFinite(value));
-  return values.length > 0 ? Math.max(...values) : null;
+function maximumOf(values: (number | null)[]) {
+  const present = values.filter((value): value is number => value !== null && Number.isFinite(value));
+  return present.length > 0 ? Math.max(...present) : null;
+}
+
+function maximumHarmonicPercent(spectrum: HarmonicSpectrum, faultedChannel: string | null, order: number) {
+  const orderIndex = spectrum.harmonicOrders.indexOf(order);
+  if (orderIndex < 0) return null;
+  return maximumOf(harmonicCurrents(spectrum, faultedChannel).map((channel) => channel.harmonicPercent[orderIndex]));
+}
+
+function maximumThdPercent(spectrum: HarmonicSpectrum, faultedChannel: string | null) {
+  return maximumOf(harmonicCurrents(spectrum, faultedChannel).map((channel) => channel.thdPercent));
 }
 
 function statusLabel(state: FlowElementState, outcome: boolean) {
@@ -411,18 +417,20 @@ export function AnalysisFlowchart({
     `Ambang ≥${formatNumber(settings.rippleThresholdPercent, 1)}%`,
   ];
   const groundParameters = [
-    `IN maks ${formatNumber(duration?.maximumPu, 2)} pu`,
+    `IN ≥ ${formatNumber(duration?.thresholdAmps, 1)} A (${GROUND_RISE_FACTOR}× pra)`,
     `Durasi ${duration?.hasData ? formatNumber(duration.durationMs, 0) : "—"}/≥${GROUND_IN_MIN_DURATION_MS} ms`,
+    `V% ${voltageRatioSummary}`,
   ];
   const unbalanceParameters = [
     `Unbalance ${formatNumber(criteria.unbalance.maximumUnbalancePercent, 1)}%`,
     `Fasa ≤10% In: ${criteria.unbalance.lowCurrentPhases.map(phaseLetter).join(", ") || "—"}`,
     `V% ${voltageRatioSummary}`,
   ];
+  const faultedChannel = analysis?.faultedCurrentChannel ?? null;
   const harmonicParameters = harmonics
     ? [
-      `H2/H4 ${formatNumber(maximumHarmonicPercent(harmonics, 2), 1)}/${formatNumber(maximumHarmonicPercent(harmonics, 4), 1)}%`,
-      `H6/THD ${formatNumber(maximumHarmonicPercent(harmonics, 6), 1)}/${formatNumber(maximumThdPercent(harmonics), 1)}%`,
+      `${faultedChannel ? `${phaseLetter(faultedChannel)} ` : ""}H2/H4 ${formatNumber(maximumHarmonicPercent(harmonics, faultedChannel, 2), 1)}/${formatNumber(maximumHarmonicPercent(harmonics, faultedChannel, 4), 1)}%`,
+      `H6/THD ${formatNumber(maximumHarmonicPercent(harmonics, faultedChannel, 6), 1)}/${formatNumber(maximumThdPercent(harmonics, faultedChannel), 1)}%`,
     ]
     : [harmonicsError ? "Spektrum gagal dimuat" : "Menghitung spektrum...", "H2/4/6 ≥3% · THD ≥20%"];
   const loadingParameters = [
@@ -603,7 +611,7 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={870} y={450} width={180} height={112} shape="decision"
-                lines={["IN 0,6–0,9 pu ≥ 120 ms", "dan tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState} yesChance={yesChance("groundRise")}
+                lines={["IN naik ≥ 120 ms", "dan tegangan fasa", "0,6–0,9 pu?"]} state={groundNodeState} yesChance={yesChance("groundRise")}
                 inputSide="top" outputSides={["bottom", "right"]}
                 parameters={groundParameters}
               />

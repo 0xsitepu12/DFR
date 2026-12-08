@@ -116,72 +116,55 @@
 }
 
 /* ---- Result strip ---- */
-.eng-kpis {
+/* ---- Result band: three readings divided by rules ---- */
+.eng-result {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
 }
 
-.eng-kpi {
+.eng-result-item {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 12px;
-  border-left: 3px solid var(--line-strong);
+  gap: 2px;
+  padding: 9px 14px 10px;
 }
 
-.eng-kpi.severity-normal {
-  border-left-color: var(--green);
+.eng-result-item + .eng-result-item {
+  border-left: 1px solid var(--line);
 }
 
-.eng-kpi.severity-warning {
-  border-left-color: var(--amber);
-}
-
-.eng-kpi.severity-danger {
-  border-left-color: var(--red);
-}
-
-.eng-kpi-label {
+.eng-result-label {
   color: var(--dim);
   font-size: 12px;
   font-weight: 500;
 }
 
-.eng-kpi strong {
+.eng-result-item strong {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
   overflow: hidden;
   color: var(--text);
   font-size: 18px;
   font-weight: 600;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.eng-kpi-sub {
+.eng-result-item small {
   overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.eng-kpi-causes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
   color: var(--muted);
   font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
 }
 
-.eng-kpi-causes b {
-  font-weight: 600;
-}
-
-.eng-kpi-causes [data-rank="0"] {
-  color: var(--text);
-  font-size: 18px;
-  font-weight: 600;
+.eng-result-note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 24px;
 }
 
 /* ---- Sections and tables ---- */
@@ -285,6 +268,151 @@
 }
 
 /* ---- Decisions and causes ---- */
+/* Per-cycle trend: two charts side by side, each with its caption and legend. */
+.eng-trend-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+}
+
+.eng-trend {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 10px;
+}
+
+.eng-trend + .eng-trend {
+  border-left: 1px solid var(--line);
+}
+
+.eng-trend-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.eng-trend-caption strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.eng-trend-chart {
+  position: relative;
+  height: 220px;
+}
+
+/* + and − in the top right corner of each trend chart. */
+.eng-trend-zoom {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.eng-trend-zoom button {
+  display: grid;
+  width: 24px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.eng-trend-zoom button + button {
+  border-left: 1px solid var(--line-strong);
+}
+
+.eng-trend-zoom button:hover:not(:disabled) {
+  background: var(--blue-wash);
+  color: var(--blue-strong);
+}
+
+.eng-trend-zoom button:disabled {
+  color: var(--line-strong);
+  cursor: default;
+}
+
+.eng-trend-zoom button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.eng-trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  list-style: none;
+}
+
+.eng-trend-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.eng-trend-line {
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.eng-trend-line.bold {
+  height: 3px;
+}
+
+.eng-trend-swatch {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.eng-trend-swatch.zone {
+  background: rgba(2, 132, 199, 0.18);
+}
+
+.eng-trend-swatch.pole {
+  background: rgba(107, 112, 121, 0.2);
+}
+
+.eng-trend-swatch.threshold,
+.eng-trend-swatch.baseline {
+  height: 0;
+  border-top: 2px dashed #1e40af;
+  border-radius: 0;
+}
+
+.eng-trend-swatch.baseline {
+  border-top-color: #6b7079;
+}
+
+.eng-trend-swatch.marker {
+  width: 0;
+  height: 12px;
+  border-left: 2px dashed #0284c7;
+  border-radius: 0;
+}
+
 .eng-bottom {
   display: grid;
   grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr);
@@ -432,18 +560,25 @@
 }
 
 @media (max-width: 1180px) {
-  .eng-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .eng-bottom,
+  .eng-trend-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .eng-bottom {
-    grid-template-columns: minmax(0, 1fr);
+  .eng-trend + .eng-trend {
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 }
 
 @media (max-width: 820px) {
-  .eng-kpis {
+  .eng-result {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .eng-result-item + .eng-result-item {
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 
   .eng-divider {
