@@ -31,3 +31,19 @@ fn parses_real_sample_record() {
         assert_eq!(ch.states.len(), 33640, "{} has wrong sample count", ch.name);
     }
 }
+
+#[test]
+fn decodes_the_trip_and_breaker_sequence() {
+    let bytes = std::fs::read("tests/fixtures/sample.zip").expect("fixture should exist");
+    let record = load_record(&bytes).expect("record should parse");
+    let changes = |name: &str| {
+        let channel = record.digital(name).expect("digital channel should exist");
+        dfr_core::digital::state_changes(&channel.states, 26)
+    };
+
+    // Trigger at sample 12 800 (25,6 kHz). Trip R from −4,1 ms to +94,9 ms; the breaker pole
+    // opens at +32,9 ms and stays open. A 0,5 ms flicker at −20,6 ms is ignored.
+    assert_eq!(record.trigger_sample_index, 12800);
+    assert_eq!(changes("TRIP PHASA R LABUAN BILIK 1"), [12695, 15229]);
+    assert_eq!(changes("CB OPEN PHASA R LABUAN BILIK 1"), [13642]);
+}

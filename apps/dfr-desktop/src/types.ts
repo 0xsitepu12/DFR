@@ -48,6 +48,29 @@ export interface WaveSeries {
   points: WavePoint[];
 }
 
+export type DigitalSignalKind =
+  | "breaker"
+  | "trip"
+  | "reclose"
+  | "protection"
+  | "teleprotection"
+  | "other";
+
+/** One digital channel of a bay, as `get_digital_signals` reports it. */
+export interface DigitalSignal {
+  name: string;
+  bay: string;
+  /** The channel name without the bay, e.g. "CB STATUS PHASA T". */
+  signal: string;
+  kind: DigitalSignalKind;
+  phase: "R" | "S" | "T" | null;
+  /** Breakers only: whether a high state means the breaker is open (lepas). */
+  highMeansOpen: boolean;
+  initialState: boolean;
+  /** Sample indices where the state flips; flickers under 1 ms are left out. */
+  changes: number[];
+}
+
 export interface ChecklistMetrics {
   baselineStartSample: number;
   baselineEndSample: number;

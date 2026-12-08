@@ -982,6 +982,76 @@ select:focus-visible {
   overflow: hidden;
 }
 
+/* Breaker (PMT) status as the last row of the waveform stack (BreakerTimeline.tsx): one thin
+   line per pole, trip and reclose. The row keeps its own height; the traces share the rest. */
+.breaker-row {
+  flex: none;
+}
+
+.breaker-label {
+  gap: 3px;
+}
+
+.breaker-more {
+  min-width: 26px;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.breaker-more:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.breaker-message {
+  align-self: center;
+  margin: 0;
+  padding-left: 58px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Attention notes beside the page title, so they take no height from the charts. */
+.breaker-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+
+.page-title-row .breaker-notes span {
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: var(--pill-warning-bg);
+  color: var(--pill-warning-ink);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.breaker-bay-link {
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue-strong);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.breaker-bay-link:last-child {
+  margin-right: 0;
+}
+
 
 .harmonic-panel {
   display: flex;

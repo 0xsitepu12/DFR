@@ -2,11 +2,17 @@
 //! devices: a `.cdf` archive containing one XML header (`CarrickData`) and
 //! one binary `.dat` file.
 //!
-//! `.dat` layout, confirmed by inspecting a real record: channel-major
-//! blocks of little-endian `f32`, `sample_count` values per block.
-//! The first `AnalogChannelCount` blocks are analog samples in physical
-//! units. The remaining blocks pack `DigitalChannelCount` boolean states as
-//! bitmasks, 32 channels per block, ordered by `ChannelNumber`.
+//! `.dat` layout, confirmed by inspecting real records:
+//! - first, one block of little-endian `f32` per analog channel, `sample_count`
+//!   values each, in physical units;
+//! - then the digital channels, ordered by `ChannelNumber`: one bit per sample,
+//!   least significant bit first, each channel padded to whole bytes
+//!   (`ceil(sample_count / 8)` bytes per channel).
+//!
+//! The digital size matches the file exactly when `sample_count` is not a
+//! multiple of 8 (e.g. 22 379 samples: 64 channels × 2 798 bytes), and the
+//! decoded sequences follow protection logic (trip, then breaker open some
+//! 30–60 ms later, then reclose).
 
 use std::io::Read;
 
@@ -71,15 +77,16 @@ fn build_recording(header: &CarrickData, dat: &[u8]) -> Result<Recording, Format
 
     let sample_count = record.total_number_of_samples;
     let analog_count = channels.analog_channel.len();
-    let digital_block_count = channels.digital_channel_count.div_ceil(32);
-    let total_blocks = analog_count + digital_block_count;
+    let analog_bytes = analog_count * sample_count * 4;
+    let digital_stride = sample_count.div_ceil(8);
 
-    let expected_bytes = total_blocks * sample_count * 4;
+    let expected_bytes = analog_bytes + channels.digital_channel_count * digital_stride;
     if dat.len() < expected_bytes {
         return Err(FormatError::DatSizeMismatch {
             actual: dat.len(),
             expected: expected_bytes,
-            channels: total_blocks,
+            analog_channels: analog_count,
+            digital_channels: channels.digital_channel_count,
             samples: sample_count,
         });
     }
@@ -90,15 +97,6 @@ fn build_recording(header: &CarrickData, dat: &[u8]) -> Result<Recording, Format
             .map(|s| {
                 let offset = start + s * 4;
                 f32::from_le_bytes(dat[offset..offset + 4].try_into().unwrap())
-            })
-            .collect()
-    };
-    let read_block_u32 = |block_index: usize| -> Vec<u32> {
-        let start = block_index * sample_count * 4;
-        (0..sample_count)
-            .map(|s| {
-                let offset = start + s * 4;
-                u32::from_le_bytes(dat[offset..offset + 4].try_into().unwrap())
             })
             .collect()
     };
@@ -116,23 +114,23 @@ fn build_recording(header: &CarrickData, dat: &[u8]) -> Result<Recording, Format
         })
         .collect();
 
-    let digital_blocks: Vec<Vec<u32>> = (0..digital_block_count)
-        .map(|b| read_block_u32(analog_count + b))
-        .collect();
-
+    let digital_data = &dat[analog_bytes..];
     let digital_channels = channels
         .digital_channel
         .iter()
         .map(|ch| {
-            let zero_based = ch.channel_number.saturating_sub(1) as usize;
-            let block = zero_based / 32;
-            let bit = zero_based % 32;
-            let states = digital_blocks
-                .get(block)
-                .map(|values| values.iter().map(|v| (v >> bit) & 1 == 1).collect())
+            let start = ch.channel_number.saturating_sub(1) as usize * digital_stride;
+            let states = digital_data
+                .get(start..start + digital_stride)
+                .map(|bits| {
+                    (0..sample_count)
+                        .map(|s| (bits[s / 8] >> (s % 8)) & 1 == 1)
+                        .collect()
+                })
                 .unwrap_or_default();
             DigitalChannel {
                 name: ch.channel_name.clone(),
+                normal_state: ch.normal_state.unwrap_or(0) != 0,
                 states,
             }
         })
@@ -226,24 +224,31 @@ struct AnalogChannelXml {
 struct DigitalChannelXml {
     channel_number: u32,
     channel_name: String,
+    /// The configured resting state, 0 or 1; absent in some records.
+    #[serde(default)]
+    normal_state: Option<u8>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         build_recording, AnalogChannelXml, CarrickData, ChannelDescriptions, DataDescriptor,
-        DeviceDescriptors, DfrRecordDataHeader,
+        DeviceDescriptors, DfrRecordDataHeader, DigitalChannelXml,
     };
+    use crate::format::FormatError;
 
-    #[test]
-    fn accepts_record_with_trailing_dat_bytes() {
-        let header = CarrickData {
+    fn header(
+        sample_count: usize,
+        analog_channel: Vec<AnalogChannelXml>,
+        digital_channel: Vec<DigitalChannelXml>,
+    ) -> CarrickData {
+        CarrickData {
             device_descriptors: DeviceDescriptors {
                 device_descriptor: Vec::new(),
             },
             dfr_record_data_header: DfrRecordDataHeader {
                 sample_rate_in_hz: 50.0,
-                total_number_of_samples: 1,
+                total_number_of_samples: sample_count,
                 start_time_seconds: 0,
                 start_time_seconds_local: 0,
                 start_time_micro_seconds: 0,
@@ -251,23 +256,76 @@ mod tests {
                 trigger_time_micro_seconds: 0,
                 data_descriptor: DataDescriptor {
                     channel_descriptions: ChannelDescriptions {
-                        analog_channel: vec![AnalogChannelXml {
-                            channel_name: "VR TEST".to_string(),
-                            channel_unit: "V".to_string(),
-                            min_value: -10.0,
-                            max_value: 10.0,
-                        }],
-                        digital_channel_count: 0,
-                        digital_channel: Vec::new(),
+                        analog_channel,
+                        digital_channel_count: digital_channel.len(),
+                        digital_channel,
                     },
                 },
             },
-        };
+        }
+    }
+
+    fn analog(name: &str) -> AnalogChannelXml {
+        AnalogChannelXml {
+            channel_name: name.to_string(),
+            channel_unit: "V".to_string(),
+            min_value: -10.0,
+            max_value: 10.0,
+        }
+    }
+
+    fn digital(number: u32, name: &str, normal_state: Option<u8>) -> DigitalChannelXml {
+        DigitalChannelXml {
+            channel_number: number,
+            channel_name: name.to_string(),
+            normal_state,
+        }
+    }
+
+    #[test]
+    fn accepts_record_with_trailing_dat_bytes() {
+        let header = header(1, vec![analog("VR TEST")], Vec::new());
         let mut dat = 3.5_f32.to_le_bytes().to_vec();
         dat.extend_from_slice(&[0xAA; 40]);
 
         let recording = build_recording(&header, &dat).expect("record should parse");
 
         assert_eq!(recording.analog_channels[0].samples, [3.5]);
+    }
+
+    #[test]
+    fn digital_channels_are_bit_streams_padded_to_whole_bytes() {
+        // 10 samples: each digital channel takes 2 bytes, least significant bit first.
+        let header = header(
+            10,
+            vec![analog("VR TEST")],
+            vec![digital(2, "CB OPEN TEST", Some(1)), digital(1, "TRIP TEST", None)],
+        );
+        let mut dat: Vec<u8> = (0..10).flat_map(|_| 0.0_f32.to_le_bytes()).collect();
+        dat.extend_from_slice(&[0b0000_0101, 0b0000_0010]); // channel 1: samples 0, 2, 9
+        dat.extend_from_slice(&[0b0000_0000, 0b0000_0001]); // channel 2: sample 8
+
+        let recording = build_recording(&header, &dat).expect("record should parse");
+
+        let set = |name: &str| -> Vec<usize> {
+            let channel = recording.digital(name).expect("channel exists");
+            (0..10).filter(|&s| channel.states[s]).collect()
+        };
+        assert_eq!(set("TRIP TEST"), [0, 2, 9]);
+        assert_eq!(set("CB OPEN TEST"), [8]);
+        assert!(recording.digital("CB OPEN TEST").unwrap().normal_state);
+        assert!(!recording.digital("TRIP TEST").unwrap().normal_state);
+    }
+
+    #[test]
+    fn rejects_digital_data_shorter_than_its_padded_size() {
+        let header = header(10, Vec::new(), vec![digital(1, "TRIP TEST", None)]);
+
+        let result = build_recording(&header, &[0u8; 1]);
+
+        assert!(matches!(
+            result,
+            Err(FormatError::DatSizeMismatch { expected: 2, .. })
+        ));
     }
 }

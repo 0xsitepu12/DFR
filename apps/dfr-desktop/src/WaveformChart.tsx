@@ -14,7 +14,7 @@ import {
 import { getRelativePosition } from "chart.js/helpers";
 import zoomPlugin from "chartjs-plugin-zoom";
 import { Line } from "react-chartjs-2";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import {
   channelColor,
   channelPrefix,
@@ -32,7 +32,7 @@ export type TimeBounds = [number, number] | null;
 export type DurationMarkers = [number, number];
 export type MarkerIndex = 0 | 1;
 
-const MARKER_COLORS = ["#0284c7", "#d97706"] as const;
+export const MARKER_COLORS = ["#0284c7", "#d97706"] as const;
 
 // Wheel/trackpad navigation. Chromium delivers a touchpad pinch as a ctrl+wheel event whose
 // deltaY maps to scale = exp(-deltaY / 100), so PINCH_ZOOM_RATE follows the fingers exactly.
@@ -50,6 +50,7 @@ export function CombinedWaveformChart({
   durationMarkers,
   onDurationMarkerChange,
   onBoundsChange,
+  children,
 }: {
   waveforms: WaveSeries[];
   startEpoch: number;
@@ -59,6 +60,8 @@ export function CombinedWaveformChart({
   durationMarkers: DurationMarkers;
   onDurationMarkerChange: (index: MarkerIndex, value: number) => void;
   onBoundsChange: (bounds: [number, number]) => void;
+  /** Rows on the same time axis below the traces, such as breaker status. */
+  children?: ReactNode;
 }) {
   return (
     <div className="waveform-stack">
@@ -76,6 +79,7 @@ export function CombinedWaveformChart({
           xAxisPosition="top"
         />
       ))}
+      {children}
     </div>
   );
 }

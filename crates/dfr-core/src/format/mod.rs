@@ -8,11 +8,12 @@ pub enum FormatError {
     UnexpectedArchiveLayout { xml_count: usize, dat_count: usize },
     #[error("xml parse error: {0}")]
     Xml(String),
-    #[error("dat file is too small: {actual} bytes, expected at least {expected} bytes ({channels} channels x {samples} samples x 4 bytes)")]
+    #[error("dat file is too small: {actual} bytes, expected at least {expected} bytes ({analog_channels} analog channels x {samples} samples x 4 bytes, then {digital_channels} digital channels x {samples} bits padded to whole bytes)")]
     DatSizeMismatch {
         actual: usize,
         expected: usize,
-        channels: usize,
+        analog_channels: usize,
+        digital_channels: usize,
         samples: usize,
     },
     #[error("io error: {0}")]

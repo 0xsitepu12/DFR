@@ -16,6 +16,8 @@ pub struct AnalogChannel {
 #[derive(Debug, Clone)]
 pub struct DigitalChannel {
     pub name: String,
+    /// The resting state configured in the recorder (`false` when the header gives none).
+    pub normal_state: bool,
     /// One boolean state per time step.
     pub states: Vec<bool>,
 }

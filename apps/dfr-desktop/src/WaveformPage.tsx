@@ -10,6 +10,7 @@ import {
   type Criterion,
   type LightningActivity,
 } from "./criteria";
+import { BreakerNotes, BreakerRow } from "./BreakerTimeline";
 import { channelColor, channelPrefix, formatNumber, formatStationTime } from "./formatters";
 import { LightningToggle } from "./LightningToggle";
 import { groundThresholdAmps, type AnalysisSettings } from "./settings";
@@ -21,6 +22,7 @@ import {
 } from "./WaveformChart";
 import type {
   ChecklistMetrics,
+  DigitalSignal,
   FeederSummary,
   HarmonicSpectrum,
   RecordSummary,
@@ -31,6 +33,9 @@ export function WaveformPage({
   record,
   feeder,
   waveforms,
+  digitalSignals,
+  digitalError,
+  onFeederChange,
   metrics,
   metricsError,
   harmonics,
@@ -48,6 +53,10 @@ export function WaveformPage({
   record: RecordSummary;
   feeder: FeederSummary | null;
   waveforms: WaveSeries[];
+  /** Digital channels of every bay; null while they are read. */
+  digitalSignals: DigitalSignal[] | null;
+  digitalError: string;
+  onFeederChange: (feederName: string) => void;
   metrics: ChecklistMetrics | null;
   metricsError: string;
   harmonics: HarmonicSpectrum | null;
@@ -83,6 +92,12 @@ export function WaveformPage({
           {formatStationTime(record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz, true)}
           {" "}· sumbu waktu dalam ms dari trigger
         </p>
+        <BreakerNotes
+          signals={digitalSignals}
+          bay={feeder.name}
+          record={record}
+          onBayChange={onFeederChange}
+        />
       </header>
       <div className="waveform-analysis-layout">
         <div className="waveform-main">
@@ -95,7 +110,16 @@ export function WaveformPage({
               durationMarkers={durationMarkers}
               onDurationMarkerChange={onDurationMarkerChange}
               onBoundsChange={onBoundsChange}
-            />
+            >
+              <BreakerRow
+                signals={digitalSignals}
+                error={digitalError}
+                bay={feeder.name}
+                record={record}
+                timeBounds={timeBounds}
+                durationMarkers={durationMarkers}
+              />
+            </CombinedWaveformChart>
           ) : (
             <div className="panel loading-wave">Memuat waveform feeder…</div>
           )}

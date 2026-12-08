@@ -8,6 +8,7 @@ import { AnalysisPage } from "./AnalysisPage";
 import { causeLikelihood } from "./causeLikelihood";
 import { evaluateCriteria, type LightningActivity } from "./criteria";
 import { evaluateFaultTree } from "./faultTree";
+import { JournalPage } from "./JournalPage";
 import {
   clampSetting,
   DEFAULT_SETTINGS,
@@ -30,18 +31,20 @@ import { WaveformPage, WaveformToolbar } from "./WaveformPage";
 import type {
   AnalysisSummary,
   ChecklistMetrics,
+  DigitalSignal,
   HarmonicSpectrum,
   RecordSummary,
   WaveSeries,
 } from "./types";
 import "./App.css";
 
-type ActiveTab = "waveform" | "analysis" | "flowchart";
+type ActiveTab = "waveform" | "analysis" | "flowchart" | "journal";
 
 const TABS: { id: ActiveTab; symbol: string; label: string }[] = [
   { id: "waveform", symbol: "⌁", label: "Grafik" },
   { id: "analysis", symbol: "▤", label: "Analisis" },
   { id: "flowchart", symbol: "◇", label: "Alur analisis" },
+  { id: "journal", symbol: "¶", label: "Jurnal" },
 ];
 
 /** Default duration markers: ±50 ms around the trigger. */
@@ -82,6 +85,7 @@ function App() {
     feederName ? { feederName } : null,
     { resetKey: record },
   );
+  const digital = useInvoke<DigitalSignal[]>("get_digital_signals", record ? {} : null, { resetKey: record });
   const metrics = useInvoke<ChecklistMetrics>("measure_checklist_signals", eventRange, { resetKey: record });
   const harmonics = useInvoke<HarmonicSpectrum>("measure_harmonics", eventRange, { resetKey: record });
   const analysis = useInvoke<AnalysisSummary>(
@@ -378,6 +382,9 @@ function App() {
               record={record}
               feeder={feeder}
               waveforms={waveforms.data ?? []}
+              digitalSignals={digital.data}
+              digitalError={digital.error}
+              onFeederChange={selectFeeder}
               metrics={metrics.data}
               metricsError={metrics.error}
               harmonics={harmonics.data}
@@ -430,6 +437,7 @@ function App() {
               sampleRateHz={record.sampleRateHz}
             />
           )}
+          {activeTab === "journal" && <JournalPage />}
         </>
       )}
 

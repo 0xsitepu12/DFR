@@ -9,6 +9,7 @@ use dfr_core::analysis::{
     classify::{PhaseCurrents, classify},
     locate::{FaultLoopInputs, LineParameters, LocateError, LocateResult, locate},
 };
+use dfr_core::digital::{MIN_STATE_MS, SignalKind, bay_signals, state_changes};
 use dfr_core::feeder::{Feeder, detect_feeders, incomplete_feeders};
 use dfr_core::model::{AnalogChannel, Recording};
 use serde::{Deserialize, Serialize};
@@ -119,6 +120,23 @@ struct AnalysisSummary {
     location_message: Option<&'static str>,
 }
 
+/// One digital channel of a bay: breaker position, trip, reclose and so on.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DigitalSignal {
+    name: String,
+    bay: String,
+    /// The channel name without the bay, e.g. "CB STATUS PHASA T".
+    signal: String,
+    kind: &'static str,
+    phase: Option<char>,
+    /// Breakers only: whether a high state means the breaker is open (lepas).
+    high_means_open: bool,
+    initial_state: bool,
+    /// Samples where the state flips; flickers shorter than `MIN_STATE_MS` are left out.
+    changes: Vec<usize>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocationSummary {
@@ -167,6 +185,38 @@ fn get_waveforms(
                 })
             })
             .collect()
+    })
+}
+
+/// The digital channels of every bay in the recording, with their state changes.
+#[tauri::command]
+fn get_digital_signals(state: State<'_, AppState>) -> CommandResult<Vec<DigitalSignal>> {
+    with_recording(&state, |recording| {
+        let bays: Vec<String> = detect_feeders(recording)
+            .into_iter()
+            .map(|feeder| feeder.name)
+            .collect();
+        let min_samples = ((MIN_STATE_MS / 1000.0) * recording.sample_rate_hz).round().max(1.0);
+        Ok(bay_signals(recording, &bays)
+            .into_iter()
+            .map(|signal| DigitalSignal {
+                name: signal.channel.name.clone(),
+                bay: signal.bay,
+                signal: signal.signal,
+                kind: match signal.kind {
+                    SignalKind::Breaker => "breaker",
+                    SignalKind::Trip => "trip",
+                    SignalKind::Reclose => "reclose",
+                    SignalKind::Protection => "protection",
+                    SignalKind::Teleprotection => "teleprotection",
+                    SignalKind::Other => "other",
+                },
+                phase: signal.phase,
+                high_means_open: signal.high_means_open,
+                initial_state: signal.channel.states.first().copied().unwrap_or(false),
+                changes: state_changes(&signal.channel.states, min_samples as usize),
+            })
+            .collect())
     })
 }
 
@@ -600,9 +650,11 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             load_record,
             get_waveforms,
+            get_digital_signals,
             measure_checklist_signals,
             measure_harmonics,
             analyze_record

@@ -19,11 +19,13 @@ DFR/
 │       │   ├── faultTree.ts            # jalur flowchart → penyebab
 │       │   ├── causeLikelihood.ts      # persentase kemungkinan tiap penyebab
 │       │   ├── WaveformPage.tsx        # tab Grafik
+│       │   ├── BreakerTimeline.tsx     # baris PMT (lepas/masuk, trip, A/R) di grafik gelombang
 │       │   ├── AnalysisPage.tsx        # tab Analisis (tabel mode engineer)
 │       │   ├── CycleTrendPanel.tsx     # tren arus fasa, IN & tegangan per siklus (tab Analisis)
 │       │   ├── StartScreen.tsx         # layar awal: daftar rekaman terakhir dan detailnya
 │       │   ├── recentRecordings.ts     # daftar rekaman terakhir di localStorage
 │       │   ├── AnalysisFlowchart.tsx   # tab Alur analisis (diagram)
+│       │   ├── JournalPage.tsx         # tab Jurnal (ringkasan literatur gangguan pohon)
 │       │   └── formatters.ts, timeAxis.ts, types.ts, NumberInput.tsx, LightningToggle.tsx, WaveformChart.tsx
 │       └── src-tauri/src/      # backend
 │           ├── lib.rs                  # command Tauri + validasi bersama
@@ -33,6 +35,7 @@ DFR/
         ├── src/
         │   ├── model.rs                # domain model: Recording, AnalogChannel, DigitalChannel
         │   ├── feeder.rs               # pengelompokan channel per feeder ("VR <FEEDER>", ...)
+        │   ├── digital.rs              # channel digital per bay: jenis sinyal, fasa, polaritas, perubahan status
         │   ├── format/
         │   │   ├── mod.rs              # FormatError
         │   │   └── carrick.rs          # parser format "Carrick / iQ-Plus" (.cdf.zip)
@@ -118,8 +121,12 @@ Vendor iQ-Plus/IDM Plus menyebut rekamannya `.cdf`, dikemas sebagai `.zip` beris
 - satu `.dat` — data biner `float32` little-endian, **channel-major** (setiap channel
   menempati blok `TotalNumberOfSamples` nilai yang berurutan, bukan interleaved per-sample).
   Blok pertama sejumlah `AnalogChannelCount` adalah sampel analog dalam satuan fisik
-  (volt/ampere). Blok sisanya membawa status `DigitalChannelCount` channel digital sebagai
-  bitmask, 32 channel per blok 32-bit, diurutkan berdasarkan `ChannelNumber`.
+  (volt/ampere). Setelahnya ada `DigitalChannelCount` channel digital, urut `ChannelNumber`.
+  Tiap channel digital adalah deret bit, satu bit per sampel (bit terendah dulu), diisi sampai
+  `ceil(TotalNumberOfSamples / 8)` byte. Ukuran `.dat` harus tepat
+  `analog × sampel × 4 + digital × ceil(sampel / 8)`.
+- `NormalState` tiap channel digital dibaca untuk menentukan arti bit pada channel status PMT
+  yang namanya tidak menyebut OPEN/CLOSE.
 
 Struktur ini ditemukan dengan membongkar langsung file contoh (lihat
 `crates/dfr-core/src/format/carrick.rs` untuk detail & komentar), bukan dari dokumentasi
@@ -135,9 +142,10 @@ variasi skema yang belum tercakup.
 - **Lokasi gangguan** (`analysis::locate`) memakai metode reaktansi satu-sisi tanpa faktor
   kompensasi urutan-nol (k0). Hasilnya adalah estimasi awal untuk mempersempit area
   pencarian di lapangan, bukan angka final — terutama untuk gangguan yang melibatkan tanah.
-- **Channel digital**: pemetaan bit-ke-channel (`ChannelNumber` berurutan ke bit dalam blok
-  32-bit) belum terverifikasi dengan kejadian trip nyata; perlu divalidasi lagi jika akan
-  dipakai untuk menentukan urutan kerja relai/CB secara presisi.
+- **Channel digital**: tata letak bit sudah dicocokkan dengan ukuran file dan urutan trip →
+  PMT lepas → A/R pada tiga rekaman nyata. Perubahan status yang bertahan kurang dari 1 ms
+  dianggap kedip dan dibuang. Jenis sinyal (PMT, trip, A/R, proteksi, teleproteksi) dan fasanya
+  ditebak dari nama channel; nama di luar pola itu tampil sebagai "sinyal lain".
 
 ## Tab aplikasi
 
@@ -145,11 +153,12 @@ Sebelum rekaman dibuka, aplikasi menampilkan daftar rekaman terakhir (trigger, g
 
 | Tab | Isi |
 | --- | --- |
-| **Grafik** | Waveform tegangan, arus, dan IN per feeder dengan dua penanda rentang kejadian. Di sampingnya ada indikator petir (IN, durasi IN, ripple) dan spektrum harmonisa orde 2–10 + THD. |
+| **Grafik** | Waveform tegangan, arus, dan IN per feeder dengan dua penanda rentang kejadian. Baris terakhirnya **PMT**: satu garis per kutub PMT, trip, dan A/R bay terpilih pada sumbu waktu yang sama (garis tipis = masuk/tidak aktif, garis tebal = lepas/aktif, waktu tiap perubahan dalam ms dari trigger). Peringatan PMT tidak masuk lagi setelah A/R dan tautan ke bay lain yang PMT-nya bergerak tampil di samping judul halaman. Di sampingnya ada indikator petir (IN, durasi IN, ripple) dan spektrum harmonisa orde 2–10 + THD. |
 | **Analisis** | Halaman padat untuk engineer. Baris atas berisi parameter: feeder, panjang saluran, X1, In, rasio pickup fasa/tanah, ambang perubahan dan ripple, input petir, serta titik sampel. Di bawahnya: satu baris hasil (jenis gangguan, lokasi, penyebab menurut flowchart dengan skornya); tren per siklus seluruh rekaman dalam tiga grafik dengan tombol zoom + / − yang sinkron (arus fasa skala log dengan saat kutub terbuka; arus netral IN dalam ampere dengan periode kenaikan yang dihitung, ambang, dan nilai pra-trigger; tegangan pu dengan pita 0,6–0,9 pu); tabel per kanal (RMS pra/kejadian, Δ, Kej/Pra, ripple, THD, H2/H4/H6, sel melewati ambang disorot); tabel keputusan flowchart (terukur, syarat, P(Ya), hasil); dan peringkat penyebab. |
 | **Alur analisis** | Diagram flowchart penyebab gangguan, dengan jalur aktif, nilai ukur di tiap kotak, dan persentase tiap penyebab. |
+| **Jurnal** | Ringkasan literatur gangguan pohon: perbandingan aturan POHON aplikasi dengan temuan jurnal, ciri gangguan pohon, dan ringkasan tiap makalah dengan tautan ke sumbernya (dibuka di browser). |
 
-Parameter, input petir, dan rentang penanda dipakai bersama oleh ketiga tab.
+Parameter, input petir, dan rentang penanda dipakai bersama oleh tab Grafik, Analisis, dan Alur analisis.
 
 ## Alur analisis penyebab gangguan
 
