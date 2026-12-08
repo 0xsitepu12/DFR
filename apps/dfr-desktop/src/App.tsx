@@ -24,6 +24,7 @@ import {
   RECORDING_EXTENSIONS,
   rememberRecording,
 } from "./recentRecordings";
+import { SplashScreen } from "./SplashScreen";
 import { StartScreen } from "./StartScreen";
 import { useInvoke } from "./useInvoke";
 import type { DurationMarkers, MarkerIndex, TimeBounds } from "./WaveformChart";
@@ -448,6 +449,7 @@ function App() {
         {recordPath && <span className="status-path" title={recordPath}>{recordPath}</span>}
         <span className="status-keys"><kbd>Ctrl+O</kbd> Buka file</span>
       </footer>
+      <SplashScreen title={APP_TITLE} subtitle="Digital fault recorder" />
     </main>
   );
 }
