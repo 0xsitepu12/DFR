@@ -37,6 +37,8 @@ const CURRENT_FLOOR_AMPS = 1;
 const ZOOM_STEP = 2;
 /** The narrowest view, in cycles. */
 const MIN_VISIBLE_CYCLES = 8;
+/** The trends end this long after the trigger: the fault and the breaker's first trip lie within it. */
+const TREND_AFTER_TRIGGER_MS = 300;
 
 /** A shaded stretch of time (x) or of value (y), or a dashed line where from equals to. */
 interface Band {
@@ -163,17 +165,22 @@ export function CycleTrendPanel({
     if (cycleCount === 0) return null;
     // Each cycle is plotted at its centre, in ms from the trigger.
     const xOf = (cycle: number) => (cycle + 0.5) * cycleMs - triggerMs;
-    const range: [number, number] = [-triggerMs, cycleCount * cycleMs - triggerMs];
+    // From the start of the recording to TREND_AFTER_TRIGGER_MS after the trigger. Only the
+    // cycles that reach into it are plotted, so the axes and peaks fit what is shown.
+    const endMs = Math.min(cycleCount * cycleMs, triggerMs + TREND_AFTER_TRIGGER_MS);
+    const shownCycles = Math.min(cycleCount, Math.ceil(endMs / cycleMs));
+    const shown = (values: (number | null)[]) => values.slice(0, shownCycles);
+    const range: [number, number] = [-triggerMs, endMs - triggerMs];
 
     const currents: Series[] = metrics.currentFundamentalRmsByCycleFullRecord.map((values, index) => ({
       label: channelPrefix([feeder.ir, feeder.is, feeder.it][index]),
       color: channelColor([feeder.ir, feeder.is, feeder.it][index]),
-      values,
+      values: shown(values),
     }));
     const ground: Series[] = [{
       label: channelPrefix(feeder.ground),
       color: channelColor(feeder.ground),
-      values: metrics.groundFundamentalRmsByCycleFullRecord,
+      values: shown(metrics.groundFundamentalRmsByCycleFullRecord),
       bold: true,
     }];
     const voltages: Series[] = metrics.voltageFundamentalRmsByCycleFullRecord.map((values, index) => {
@@ -182,7 +189,7 @@ export function CycleTrendPanel({
       return {
         label: channelPrefix(name),
         color: channelColor(name),
-        values: values.map((value) =>
+        values: shown(values).map((value) =>
           value === null || reference === null || reference <= Number.EPSILON ? null : value / reference,
         ),
       };
@@ -369,7 +376,7 @@ export function CycleTrendPanel({
       <header className="eng-section-header">
         <h2 id="eng-trend-title" className="eng-section-title">Tren per siklus</h2>
         <span className="eng-section-meta">
-          Seluruh rekaman · RMS fundamental tiap siklus · waktu dalam ms dari trigger
+          Awal rekaman s/d +{TREND_AFTER_TRIGGER_MS} ms · RMS fundamental tiap siklus · waktu dalam ms dari trigger
         </span>
       </header>
       {!view || !windowed ? (
