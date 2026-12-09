@@ -5,9 +5,19 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import { AnalysisPage } from "./AnalysisPage";
+import {
+  addAnalysisToArchive,
+  archiveRecentRecording,
+  loadAnalysisArchive,
+  moveArchiveEntryInArchive,
+  newAnalysisArchiveEntryId,
+  type AnalysisArchiveEntry,
+  type AnalysisArchiveFolder,
+  type AnalysisArchiveReport,
+} from "./analysisArchive";
 import { causeLikelihood } from "./causeLikelihood";
 import { evaluateCriteria, type LightningActivity } from "./criteria";
-import { evaluateFaultTree } from "./faultTree";
+import { CAUSE_LABELS, evaluateFaultTree } from "./faultTree";
 import { JournalPage } from "./JournalPage";
 import {
   clampSetting,
@@ -23,6 +33,7 @@ import {
   loadRecentRecordings,
   RECORDING_EXTENSIONS,
   rememberRecording,
+  type RecentRecording,
 } from "./recentRecordings";
 import { SplashScreen } from "./SplashScreen";
 import { StartScreen } from "./StartScreen";
@@ -63,16 +74,36 @@ function App() {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFeeder, setSelectedFeeder] = useState("");
   const [activeTab, setActiveTab] = useState<ActiveTab>("waveform");
+  const [showArchive, setShowArchive] = useState(false);
+  const [archiveEntries, setArchiveEntries] = useState<AnalysisArchiveEntry[]>([]);
   const [sample, setSample] = useState(0);
   const [settings, setSettings] = useState<AnalysisSettings>(DEFAULT_SETTINGS);
   const [lightningActivity, setLightningActivity] = useState<LightningActivity>("unset");
   const [timeBounds, setTimeBounds] = useState<TimeBounds>(null);
   const [durationMarkers, setDurationMarkers] = useState<DurationMarkers>([0, 0]);
   const [busy, setBusy] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    try {
+      setArchiveEntries(loadAnalysisArchive());
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }, []);
 
   const feeder = record?.feeders.find((item) => item.name === selectedFeeder) ?? null;
   const feederName = feeder?.name ?? null;
+  const archiveFeeders = useMemo(
+    () =>
+      [...new Set([
+        ...archiveEntries.map((entry) => entry.folderFeeder),
+        ...recent.flatMap((item) => item.bays ?? []),
+        ...(record?.feeders.map((item) => item.name) ?? []),
+      ])].sort((left, right) => left.localeCompare(right)),
+    [archiveEntries, recent, record],
+  );
   const eventRange = record && feederName
     ? {
       feederName,
@@ -196,6 +227,7 @@ function App() {
     setBusy(true);
     setLoadingPath(path);
     setError("");
+    setArchiveNotice("");
     setTimeBounds(null);
     try {
       const summary = await invoke<RecordSummary>("load_record", { path });
@@ -206,6 +238,8 @@ function App() {
         Math.min(durationMs, triggerMs + DEFAULT_MARKER_HALF_WIDTH_MS),
       ]);
       setRecord(summary);
+      setActiveTab("waveform");
+      setShowArchive(false);
       setSelectedFeeder(summary.feeders[0]?.name ?? "");
       setSample(summary.triggerSampleIndex);
       setLightningActivity("unset");
@@ -236,8 +270,88 @@ function App() {
     setRecordPath(null);
     setSelectedFeeder("");
     setActiveTab("waveform");
+    setShowArchive(false);
     setTimeBounds(null);
     setError("");
+    setArchiveNotice("");
+  }
+
+  function saveApprovedAnalysis() {
+    if (!record || !recordPath || !metrics.data || !analysis.data || !likelihood || !tree.activeOutcome) {
+      setError("Hasil analisis belum lengkap untuk disimpan.");
+      return;
+    }
+
+    setError("");
+    setArchiveNotice("");
+    const approvedAt = new Date().toISOString();
+    const causeCategory = CAUSE_LABELS[tree.activeOutcome];
+    try {
+      const report: AnalysisArchiveReport = {
+        formatVersion: 1,
+        approvedAt,
+        recording: {
+          path: recordPath,
+          fileName: fileNameOf(recordPath),
+          stationName: record.stationName,
+          deviceName: record.deviceName,
+          lineFrequencyHz: record.lineFrequencyHz,
+          sampleRateHz: record.sampleRateHz,
+          sampleCount: record.sampleCount,
+          triggerSampleIndex: record.triggerSampleIndex,
+        },
+        analysis: {
+          feederName: selectedFeeder,
+          causeCategory,
+          sample,
+          sampleTimeSeconds: sample / record.sampleRateHz,
+          durationMarkersMs: { start: durationMarkers[0], end: durationMarkers[1] },
+          settings,
+          lightningActivity,
+          classification: analysis.data,
+          criteria,
+          flowchart: tree,
+          likelihood,
+        },
+      };
+      const entry: AnalysisArchiveEntry = {
+        kind: "analysis",
+        id: newAnalysisArchiveEntryId(tree.activeOutcome),
+        folderFeeder: selectedFeeder,
+        folderCategory: causeCategory,
+        addedAt: approvedAt,
+        outcomePercent: likelihood.percent[tree.activeOutcome],
+        report,
+      };
+      setArchiveEntries(addAnalysisToArchive(entry));
+      setArchiveNotice(`Hasil disimpan di Analisa OK / ${selectedFeeder} / ${causeCategory}.`);
+    } catch (reason) {
+      setError(`Gagal menyimpan analisis: ${String(reason)}`);
+    }
+  }
+
+  function moveArchivedAnalysis(id: string, folder: AnalysisArchiveFolder) {
+    setError("");
+    try {
+      setArchiveEntries(moveArchiveEntryInArchive(id, folder));
+      setArchiveNotice(`Hasil dipindahkan ke ${folder.feeder} / ${folder.category}.`);
+    } catch (reason) {
+      setError(`Gagal memindahkan hasil: ${String(reason)}`);
+    }
+  }
+
+  function moveRecentRecordingToArchive(recording: RecentRecording, folder: AnalysisArchiveFolder) {
+    setError("");
+    try {
+      setArchiveEntries(archiveRecentRecording(recording, folder));
+      setRecent((previous) => forgetRecording(previous, recording.path));
+      setShowArchive(true);
+      setArchiveNotice(`Rekaman dipindahkan ke Analisa OK / ${folder.feeder} / ${folder.category}.`);
+      return true;
+    } catch (reason) {
+      setError(`Gagal memindahkan rekaman: ${String(reason)}`);
+      return false;
+    }
   }
 
   // Window-level handlers read the latest functions through refs, so they register once.
@@ -329,6 +443,12 @@ function App() {
           <button aria-label="Tutup pesan" onClick={() => setError("")}>×</button>
         </div>
       )}
+      {archiveNotice && (
+        <div className="success-banner" role="status">
+          <span>{archiveNotice}</span>
+          <button aria-label="Tutup notifikasi" onClick={() => setArchiveNotice("")}>×</button>
+        </div>
+      )}
 
       {dragActive && (
         <div className="drop-overlay" aria-hidden="true">
@@ -344,6 +464,12 @@ function App() {
           onOpen={openRecording}
           onOpenRecent={(path) => void loadRecording(path)}
           onForget={(path) => setRecent((previous) => forgetRecording(previous, path))}
+          showArchive={showArchive}
+          onToggleArchive={() => setShowArchive((current) => !current)}
+          archiveEntries={archiveEntries}
+          availableFeeders={archiveFeeders}
+          onMoveArchive={moveArchivedAnalysis}
+          onMoveRecentToArchive={moveRecentRecordingToArchive}
         />
       ) : (
         <>
@@ -436,6 +562,10 @@ function App() {
               onLightningActivityChange={setLightningActivity}
               sample={sample}
               sampleRateHz={record.sampleRateHz}
+              canSaveApproved={Boolean(
+                !busy && recordPath && metrics.data && analysis.data && likelihood && tree.activeOutcome,
+              )}
+              onSaveApproved={() => void saveApprovedAnalysis()}
             />
           )}
           {activeTab === "journal" && <JournalPage />}
@@ -444,7 +574,9 @@ function App() {
 
       <footer className="statusbar">
         <span className={busy ? "status-state busy" : "status-state"}>
-          {busy && loadingPath ? `Memuat ${fileNameOf(loadingPath)}…` : "Siap"}
+          {busy && loadingPath
+            ? `Memuat ${fileNameOf(loadingPath)}…`
+            : "Siap"}
         </span>
         {recordPath && <span className="status-path" title={recordPath}>{recordPath}</span>}
         <span className="status-keys"><kbd>Ctrl+O</kbd> Buka file</span>

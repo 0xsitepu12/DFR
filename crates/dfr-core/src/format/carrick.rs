@@ -65,6 +65,14 @@ fn extract_archive_entries(bytes: &[u8]) -> Result<(String, Vec<u8>), FormatErro
     }
 }
 
+fn si_unit_and_scale(unit: &str) -> (&str, f32) {
+    match unit.trim().to_ascii_lowercase().as_str() {
+        "kv" => ("V", 1_000.0),
+        "ka" => ("A", 1_000.0),
+        _ => (unit, 1.0),
+    }
+}
+
 fn build_recording(header: &CarrickData, dat: &[u8]) -> Result<Recording, FormatError> {
     let device = header
         .device_descriptors
@@ -105,12 +113,18 @@ fn build_recording(header: &CarrickData, dat: &[u8]) -> Result<Recording, Format
         .analog_channel
         .iter()
         .enumerate()
-        .map(|(i, ch)| AnalogChannel {
-            name: ch.channel_name.clone(),
-            unit: ch.channel_unit.clone(),
-            samples: read_block_f32(i),
-            min_value: ch.min_value,
-            max_value: ch.max_value,
+        .map(|(i, ch)| {
+            let (unit, scale) = si_unit_and_scale(&ch.channel_unit);
+            AnalogChannel {
+                name: ch.channel_name.clone(),
+                unit: unit.to_string(),
+                samples: read_block_f32(i)
+                    .into_iter()
+                    .map(|sample| sample * scale)
+                    .collect(),
+                min_value: ch.min_value * scale,
+                max_value: ch.max_value * scale,
+            }
         })
         .collect();
 
@@ -291,6 +305,43 @@ mod tests {
         let recording = build_recording(&header, &dat).expect("record should parse");
 
         assert_eq!(recording.analog_channels[0].samples, [3.5]);
+    }
+
+    #[test]
+    fn normalizes_kilo_volt_and_kilo_amp_channels_to_si_units() {
+        let header = header(
+            2,
+            vec![
+                AnalogChannelXml {
+                    channel_name: "VR TEST".to_string(),
+                    channel_unit: "kV".to_string(),
+                    min_value: -2.0,
+                    max_value: 2.0,
+                },
+                AnalogChannelXml {
+                    channel_name: "IR TEST".to_string(),
+                    channel_unit: "kA".to_string(),
+                    min_value: -1.0,
+                    max_value: 1.0,
+                },
+            ],
+            Vec::new(),
+        );
+        let dat = [1.5_f32, -2.0, 0.25, -0.5]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+
+        let recording = build_recording(&header, &dat).expect("record should parse");
+        let voltage = recording.analog("VR TEST").expect("voltage channel exists");
+        let current = recording.analog("IR TEST").expect("current channel exists");
+
+        assert_eq!(voltage.unit, "V");
+        assert_eq!(voltage.samples, [1500.0, -2000.0]);
+        assert_eq!((voltage.min_value, voltage.max_value), (-2000.0, 2000.0));
+        assert_eq!(current.unit, "A");
+        assert_eq!(current.samples, [250.0, -500.0]);
+        assert_eq!((current.min_value, current.max_value), (-1000.0, 1000.0));
     }
 
     #[test]

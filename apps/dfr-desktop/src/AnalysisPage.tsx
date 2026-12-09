@@ -71,7 +71,7 @@ const DECISIONS: { key: DecisionKey; title: string; parts: (criteria: Criteria) 
   { key: "lightning", title: "Aktivitas petir", parts: (c) => [c.lightning] },
   { key: "ripple", title: "Ripple tegangan tiga fasa", parts: (c) => [c.ripple] },
   { key: "groundRise", title: "Kenaikan IN dan tegangan fasa 0,6–0,9 pu", parts: (c) => [c.groundDuration, c.phaseVoltageSag] },
-  { key: "brokenConductor", title: "Arus tidak seimbang dan tegangan ≈ 0", parts: (c) => [c.unbalance, c.voltageNearZero] },
+  { key: "brokenConductor", title: "Unbalance dan arus fasa turun mendekati nol", parts: (c) => [c.brokenConductor] },
   { key: "harmonics", title: "Harmonisa orde 2/4/6 dan THD", parts: (c) => [c.harmonics] },
   { key: "loading", title: "Beban pra-gangguan ≥ 80%", parts: (c) => [c.loading] },
 ];

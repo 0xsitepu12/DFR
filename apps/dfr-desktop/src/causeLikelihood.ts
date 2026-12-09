@@ -2,7 +2,8 @@ import {
   GROUND_IN_MIN_DURATION_MS,
   groundRiseDuration,
   LOADING_THRESHOLD_PERCENT,
-  NEAR_ZERO_RATIO,
+  brokenConductorCycleEvidence,
+  nearZeroPhaseCurrentThreshold,
   PHASE_VOLTAGE_RANGE_PU,
   UNBALANCE_THRESHOLD_PERCENT,
   voltagePerUnit,
@@ -161,39 +162,19 @@ function decisionChances({
   );
   const groundRise = both(durationChance, voltageBandChance);
 
-  // KONDUKTOR PUTUS: unbalance with a phase current near zero in the same cycle, and that
-  // phase's voltage dropping near zero.
-  const lowCurrentAmps = nominalCurrentAmps * NEAR_ZERO_RATIO;
-  const currentCycleCount =
-    metrics.current.length > 0
-      ? Math.min(...metrics.current.map((channel) => channel.fundamentalRmsByCycle.length))
-      : 0;
-  const brokenCycleChances: number[] = [];
-  for (let cycle = 0; cycle < currentCycleCount; cycle += 1) {
-    const values = metrics.current.map((channel) => channel.fundamentalRmsByCycle[cycle]);
-    if (!values.every((value): value is number => value !== null)) continue;
-    const average = values.reduce((sum, value) => sum + value, 0) / values.length;
-    if (average <= Number.EPSILON) continue;
-    const unbalancePercent =
-      (Math.max(...values.map((value) => Math.abs(value - average))) / average) * 100;
-    const lowPhase = Math.max(...values.map((value) => belowThreshold(value, lowCurrentAmps)));
-    brokenCycleChances.push(
-      aboveThreshold(unbalancePercent, UNBALANCE_THRESHOLD_PERCENT) * lowPhase,
-    );
-  }
-  const nearZeroChances = metrics.current.flatMap((current, index) => {
-    const voltage = metrics.voltage[index];
-    const perUnit = voltage ? voltagePerUnit(voltage) : null;
-    if (perUnit === null) return [];
-    const lowCurrent = maximum(
-      current.fundamentalRmsByCycle
-        .filter((value): value is number => value !== null)
-        .map((value) => belowThreshold(value, lowCurrentAmps)),
-    );
-    if (lowCurrent === null) return [];
-    return [lowCurrent * belowThreshold(perUnit, NEAR_ZERO_RATIO)];
+  // KONDUKTOR PUTUS: unbalance with a phase current near zero in the same post-trigger cycle.
+  const brokenCycleChances = brokenConductorCycleEvidence(metrics, {
+    sampleRateHz,
+    lineFrequencyHz,
+    triggerSampleIndex,
+  }).map((cycle) => {
+    const lowPhase = Math.max(...cycle.currentRmsByPhase.map((value, index) => {
+      const threshold = nearZeroPhaseCurrentThreshold(cycle.baselineRmsByPhase[index]);
+      return threshold === null ? 0 : belowThreshold(value, threshold);
+    }));
+    return aboveThreshold(cycle.unbalancePercent, UNBALANCE_THRESHOLD_PERCENT) * lowPhase;
   });
-  const brokenConductor = both(maximum(brokenCycleChances), maximum(nearZeroChances));
+  const brokenConductor = maximum(brokenCycleChances);
 
   const largestLoadPercent =
     nominalCurrentAmps > Number.EPSILON

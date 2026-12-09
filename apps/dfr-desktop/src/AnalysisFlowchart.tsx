@@ -40,6 +40,8 @@ interface AnalysisFlowchartProps {
   onLightningActivityChange: (value: LightningActivity) => void;
   sample: number;
   sampleRateHz: number;
+  canSaveApproved: boolean;
+  onSaveApproved: () => void;
 }
 
 /**
@@ -335,6 +337,8 @@ export function AnalysisFlowchart({
   onLightningActivityChange,
   sample,
   sampleRateHz,
+  canSaveApproved,
+  onSaveApproved,
 }: AnalysisFlowchartProps) {
   const flowchartRef = useRef<HTMLElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -423,8 +427,7 @@ export function AnalysisFlowchart({
   ];
   const unbalanceParameters = [
     `Unbalance ${formatNumber(criteria.unbalance.maximumUnbalancePercent, 1)}%`,
-    `Fasa ≤10% In: ${criteria.unbalance.lowCurrentPhases.map(phaseLetter).join(", ") || "—"}`,
-    `V% ${voltageRatioSummary}`,
+    `Arus ≤10% pra-gangguan: ${criteria.unbalance.lowCurrentPhases.map(phaseLetter).join(", ") || "—"}`,
   ];
   const faultedChannel = analysis?.faultedCurrentChannel ?? null;
   const harmonicParameters = harmonics
@@ -466,7 +469,7 @@ export function AnalysisFlowchart({
             `Alur mengikuti flowchart analisis DFR. Status dihitung dari sampel ` +
             `${formatNumber(sample, 0)} (${sampleTime} s) dan rentang penanda di tab Grafik. ` +
             `IN diperiksa otomatis; aktivitas petir diisi manual. ` +
-            `Tegangan pu dibandingkan dengan nilai pra-gangguan; “mendekati nol” berarti ≤ 0,1 pu.`
+            `Konduktor putus dinilai dari unbalance dan penurunan arus fasa dibanding RMS pra-gangguan.`
           }
         >
           <h1>Flowchart penyebab gangguan</h1>
@@ -479,6 +482,15 @@ export function AnalysisFlowchart({
             <span className="flowchart-control-label">Aktivitas petir</span>
             <LightningToggle value={lightningActivity} onChange={onLightningActivityChange} />
           </div>
+          <button
+            type="button"
+            className="button-primary flowchart-approve-button"
+            onClick={onSaveApproved}
+            disabled={!canSaveApproved}
+            title="Simpan ringkasan analisis di arsip dalam aplikasi"
+          >
+            Simpan sebagai Analisa OK
+          </button>
           <button
             type="button"
             className="button-subtle flowchart-fullscreen-button"
@@ -621,7 +633,7 @@ export function AnalysisFlowchart({
               />
               <FlowNode
                 x={1090} y={450} width={180} height={112} shape="decision"
-                lines={["Arus tidak seimbang dan", "tegangan fasa", "mendekati nol?"]} state={unbalanceNodeState} yesChance={yesChance("brokenConductor")}
+                lines={["Ada unbalance arus dan", "arus fasa turun mendekati", "nol pada fasa terganggu?"]} state={unbalanceNodeState} yesChance={yesChance("brokenConductor")}
                 inputSide="left" outputSides={["bottom", "right"]}
                 parameters={unbalanceParameters}
               />

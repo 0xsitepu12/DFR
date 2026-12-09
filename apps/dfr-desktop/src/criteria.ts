@@ -18,7 +18,7 @@ export const GROUND_RISE_FACTOR = 3;
 export const GROUND_RISE_FLOOR_RATIO = 0.05;
 export const GROUND_IN_MIN_DURATION_MS = 120;
 export const PHASE_VOLTAGE_RANGE_PU = [0.6, 0.9] as const;
-/** "Mendekati nol": phase current vs nominal, phase voltage vs pre-fault. */
+/** "Mendekati nol": phase current vs its pre-fault value. */
 export const NEAR_ZERO_RATIO = 0.1;
 export const UNBALANCE_THRESHOLD_PERCENT = 10;
 export const LOADING_THRESHOLD_PERCENT = 80;
@@ -75,8 +75,7 @@ export interface Criteria {
   /** POHON: IN risen above its pre-fault value long enough, and a phase voltage at 0,6–0,9 pu. */
   groundRise: Criterion;
   unbalance: Criterion & { maximumUnbalancePercent: number | null; lowCurrentPhases: string[] };
-  voltageNearZero: Criterion;
-  /** KONDUKTOR PUTUS: unbalance with a near-zero phase current, and a near-zero phase voltage. */
+  /** KONDUKTOR PUTUS: unbalance with a near-zero phase current. */
   brokenConductor: Criterion;
   harmonics: Criterion;
   loading: Criterion & { loadPercentByPhase: number[] };
@@ -104,6 +103,12 @@ export function median(values: (number | null)[]) {
   if (present.length === 0) return null;
   const middle = Math.floor(present.length / 2);
   return present.length % 2 === 1 ? present[middle] : (present[middle - 1] + present[middle]) / 2;
+}
+
+export function nearZeroPhaseCurrentThreshold(baselineFundamentalAmps: number | null) {
+  return baselineFundamentalAmps !== null && baselineFundamentalAmps > Number.EPSILON
+    ? baselineFundamentalAmps * NEAR_ZERO_RATIO
+    : null;
 }
 
 function cycleDurationMs(sampleRateHz: number, lineFrequencyHz: number) {
@@ -197,61 +202,77 @@ function strongestSimultaneousRipple(metrics: ChecklistMetrics) {
   return strongest;
 }
 
-/** Per cycle: unbalance and phases at or below NEAR_ZERO_RATIO of nominal current. */
-function currentUnbalance(metrics: ChecklistMetrics, nominalCurrentAmps: number) {
-  const cycleCount = metrics.current.length > 0
-    ? Math.min(...metrics.current.map((channel) => channel.fundamentalRmsByCycle.length))
-    : 0;
+interface BrokenConductorCycleEvidence {
+  unbalancePercent: number;
+  currentRmsByPhase: number[];
+  baselineRmsByPhase: number[];
+}
+
+export function brokenConductorCycleEvidence(
+  metrics: ChecklistMetrics,
+  settings: Pick<CriteriaSettings, "sampleRateHz" | "lineFrequencyHz" | "triggerSampleIndex">,
+): BrokenConductorCycleEvidence[] {
+  const samplesPerCycle = Math.round(settings.sampleRateHz / settings.lineFrequencyHz);
+  const phases = metrics.currentFundamentalRmsByCycleFullRecord;
+  if (
+    samplesPerCycle <= 0 ||
+    phases.length === 0 ||
+    phases.length !== metrics.current.length
+  ) return [];
+
+  const cycleCount = Math.min(...phases.map((series) => series.length));
+  const preTriggerCycles = Math.floor(settings.triggerSampleIndex / samplesPerCycle);
+  if (preTriggerCycles === 0 || preTriggerCycles >= cycleCount) return [];
+
+  const baselineRmsByPhase: number[] = [];
+  for (const series of phases) {
+    const baseline = median(series.slice(0, preTriggerCycles));
+    if (baseline === null || baseline <= Number.EPSILON) return [];
+    baselineRmsByPhase.push(baseline);
+  }
+
+  const evidence: BrokenConductorCycleEvidence[] = [];
+  for (let cycle = preTriggerCycles; cycle < cycleCount; cycle += 1) {
+    // A null fundamental means no measurable AC current, as with an open phase.
+    const currentRmsByPhase = phases.map((series) => series[cycle] ?? 0);
+    if (!currentRmsByPhase.every(Number.isFinite)) continue;
+    const average =
+      currentRmsByPhase.reduce((sum, value) => sum + value, 0) / currentRmsByPhase.length;
+    if (average <= Number.EPSILON) continue;
+
+    evidence.push({
+      unbalancePercent:
+        (Math.max(...currentRmsByPhase.map((value) => Math.abs(value - average))) / average) * 100,
+      currentRmsByPhase,
+      baselineRmsByPhase,
+    });
+  }
+  return evidence;
+}
+
+/** Per post-trigger cycle: unbalance and a phase current near zero vs its pre-trigger level. */
+function currentUnbalance(metrics: ChecklistMetrics, settings: CriteriaSettings) {
+  const cycles = brokenConductorCycleEvidence(metrics, settings);
   let hasData = false;
   let maximumUnbalancePercent = 0;
   let detected = false;
   let lowCurrentPhases: string[] = [];
 
-  for (let cycle = 0; cycle < cycleCount; cycle += 1) {
-    const values = metrics.current.map((channel) => channel.fundamentalRmsByCycle[cycle]);
-    if (!values.every((value): value is number => value !== null)) continue;
-    const average = values.reduce((sum, value) => sum + value, 0) / values.length;
-    if (average <= Number.EPSILON) continue;
-
+  for (const cycle of cycles) {
     hasData = true;
-    const unbalancePercent =
-      (Math.max(...values.map((value) => Math.abs(value - average))) / average) * 100;
-    maximumUnbalancePercent = Math.max(maximumUnbalancePercent, unbalancePercent);
-    const lowPhases = metrics.current
-      .filter((_, index) => values[index] <= nominalCurrentAmps * NEAR_ZERO_RATIO)
-      .map((channel) => channel.name);
-    if (unbalancePercent >= UNBALANCE_THRESHOLD_PERCENT && lowPhases.length > 0) {
+    maximumUnbalancePercent = Math.max(maximumUnbalancePercent, cycle.unbalancePercent);
+    const lowPhases = cycle.currentRmsByPhase
+      .flatMap((value, index) => {
+        const threshold = nearZeroPhaseCurrentThreshold(cycle.baselineRmsByPhase[index]);
+        return threshold !== null && value <= threshold ? [metrics.current[index].name] : [];
+      });
+    if (cycle.unbalancePercent >= UNBALANCE_THRESHOLD_PERCENT && lowPhases.length > 0) {
       detected = true;
       if (lowCurrentPhases.length === 0) lowCurrentPhases = lowPhases;
     }
   }
 
   return { hasData, detected, maximumUnbalancePercent, lowCurrentPhases };
-}
-
-/** A phase whose current dropped near zero also has its voltage near zero. */
-function voltageNearZeroState(metrics: ChecklistMetrics, nominalCurrentAmps: number): CriterionState {
-  let hasCurrentData = false;
-  let hasLowCurrentPhase = false;
-  let hasComparableVoltage = false;
-
-  for (const [index, current] of metrics.current.entries()) {
-    const voltage = metrics.voltage[index];
-    if (!voltage) continue;
-    const cycleValues = current.fundamentalRmsByCycle.filter(
-      (value): value is number => value !== null,
-    );
-    if (cycleValues.length === 0) continue;
-    hasCurrentData = true;
-    if (!cycleValues.some((value) => value <= nominalCurrentAmps * NEAR_ZERO_RATIO)) continue;
-    hasLowCurrentPhase = true;
-    const perUnit = voltagePerUnit(voltage);
-    if (perUnit === null) continue;
-    hasComparableVoltage = true;
-    if (perUnit <= NEAR_ZERO_RATIO) return "yes";
-  }
-
-  return hasCurrentData && hasLowCurrentPhase && hasComparableVoltage ? "no" : "unknown";
 }
 
 function phaseList(metrics: ChecklistMetrics, values: (number | null)[], digits: number, suffix = "") {
@@ -262,7 +283,6 @@ function phaseList(metrics: ChecklistMetrics, values: (number | null)[], digits:
 
 /** Labels and conditions, independent of whether measurements have arrived. */
 function describeCriteria(settings: CriteriaSettings) {
-  const nearZeroPu = formatNumber(NEAR_ZERO_RATIO, 1);
   const nearZeroPercent = NEAR_ZERO_RATIO * 100;
   return {
     change: ["Perubahan arus/tegangan", `|ΔRMS| ≥ ${formatNumber(settings.changeThresholdPercent, 1)}% pada salah satu kanal`],
@@ -271,9 +291,8 @@ function describeCriteria(settings: CriteriaSettings) {
     groundDuration: ["Durasi kenaikan IN", `IN ≥ ${GROUND_RISE_FACTOR}× pra-trigger (min. ${GROUND_RISE_FLOOR_RATIO * 100}% In) selama ≥ ${GROUND_IN_MIN_DURATION_MS} ms saat ketiga arus fasa masih mengalir`],
     phaseVoltageSag: ["Tegangan fasa 0,6–0,9 pu", "Salah satu fasa 0,6–0,9 pu"],
     groundRise: ["Kenaikan IN dan tegangan 0,6–0,9 pu", `IN naik ≥ ${GROUND_IN_MIN_DURATION_MS} ms dan tegangan fasa 0,6–0,9 pu`],
-    unbalance: ["Ketidakseimbangan arus", `≥ ${UNBALANCE_THRESHOLD_PERCENT}% dengan satu fasa ≤ ${nearZeroPercent}% In`],
-    voltageNearZero: ["Tegangan fasa mendekati nol", `Fasa berarus ≈ 0 bertegangan ≤ ${nearZeroPu} pu`],
-    brokenConductor: ["Arus tidak seimbang dan tegangan ≈ 0", `Ketidakseimbangan ≥ ${UNBALANCE_THRESHOLD_PERCENT}%, fasa ≤ ${nearZeroPercent}% In, tegangan ≤ ${nearZeroPu} pu`],
+    unbalance: ["Ketidakseimbangan arus", `≥ ${UNBALANCE_THRESHOLD_PERCENT}%`],
+    brokenConductor: ["Unbalance arus dan arus fasa turun mendekati nol", `Ketidakseimbangan ≥ ${UNBALANCE_THRESHOLD_PERCENT}% dan arus fasa yang sama ≤ ${nearZeroPercent}% RMS pra-trigger`],
     loading: ["Beban pra-gangguan", `Salah satu fasa ≥ ${LOADING_THRESHOLD_PERCENT}% In`],
   } satisfies Record<string, [string, string]>;
 }
@@ -325,7 +344,6 @@ export function evaluateCriteria(
       phaseVoltageSag: pending("phaseVoltageSag"),
       groundRise: pending("groundRise"),
       unbalance: { ...pending("unbalance"), maximumUnbalancePercent: null, lowCurrentPhases: [] },
-      voltageNearZero: pending("voltageNearZero"),
       brokenConductor: pending("brokenConductor"),
       harmonics,
       loading: { ...pending("loading"), loadPercentByPhase: [] },
@@ -370,7 +388,7 @@ export function evaluateCriteria(
     duration,
   };
 
-  const unbalance = currentUnbalance(metrics, settings.nominalCurrentAmps);
+  const unbalance = currentUnbalance(metrics, settings);
   const unbalanceCriterion = {
     ...describe(
       "unbalance",
@@ -386,12 +404,6 @@ export function evaluateCriteria(
     maximumUnbalancePercent: unbalance.hasData ? unbalance.maximumUnbalancePercent : null,
     lowCurrentPhases: unbalance.lowCurrentPhases,
   };
-  const voltageNearZero = describe(
-    "voltageNearZero",
-    phaseList(metrics, voltagesPu, 2, " pu"),
-    voltageNearZeroState(metrics, settings.nominalCurrentAmps),
-  );
-
   const loadPercentByPhase = metrics.current.map(
     (channel) => (channel.baselineRms / settings.nominalCurrentAmps) * 100,
   );
@@ -431,11 +443,10 @@ export function evaluateCriteria(
       bothStates(groundDuration.state, phaseVoltageSag.state),
     ),
     unbalance: unbalanceCriterion,
-    voltageNearZero,
     brokenConductor: describe(
       "brokenConductor",
-      `${unbalanceCriterion.measured}; ${voltageNearZero.measured}`,
-      bothStates(unbalanceCriterion.state, voltageNearZero.state),
+      unbalanceCriterion.measured,
+      unbalanceCriterion.state,
     ),
     harmonics,
     loading: {
