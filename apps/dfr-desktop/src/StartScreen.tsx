@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { AnalysisArchivePage } from "./AnalysisArchivePage";
 import "./AnalysisPage.css";
-import type { AnalysisArchiveEntry, AnalysisArchiveFolder } from "./analysisArchive";
+import {
+  isArchiveFeederName,
+  type AnalysisArchiveEntry,
+  type AnalysisArchiveFolder,
+} from "./analysisArchive";
 import { CAUSE_LABELS } from "./faultTree";
 import { formatNumber, formatStationTime } from "./formatters";
 import { fileNameOf, folderOf, type RecentRecording } from "./recentRecordings";
@@ -82,7 +86,7 @@ export function StartScreen({
   const [recordingContextMenu, setRecordingContextMenu] = useState<RecordingContextMenuState | null>(null);
   const [moveDialogItem, setMoveDialogItem] = useState<RecentRecording | null>(null);
   const [moveTarget, setMoveTarget] = useState<AnalysisArchiveFolder>({
-    feeder: availableFeeders[0] ?? "Belum dipilih",
+    feeder: availableFeeders.find(isArchiveFeederName) ?? "",
     category: "Belum dianalisis",
   });
 
@@ -109,13 +113,14 @@ export function StartScreen({
 
   useEffect(() => {
     if (!moveDialogItem) return;
-    moveDialogRef.current?.querySelector<HTMLSelectElement>("select")?.focus();
+    const feederInput = moveDialogRef.current?.querySelector<HTMLInputElement>("input[list]");
+    (feederInput ?? moveDialogRef.current?.querySelector<HTMLSelectElement>("select"))?.focus();
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key === "Escape") closeMoveDialog();
       if (event.key !== "Tab") return;
       const controls = Array.from(
         moveDialogRef.current?.querySelectorAll<HTMLElement>(
-          'select:not([disabled]), button:not([disabled])',
+          'input:not([disabled]), select:not([disabled]), button:not([disabled])',
         ) ?? [],
       );
       if (controls.length === 0) return;
@@ -187,7 +192,9 @@ export function StartScreen({
     setMoveTarget(archivedEntry
       ? { feeder: archivedEntry.folderFeeder, category: archivedEntry.folderCategory }
       : {
-        feeder: item.bays?.[0] ?? availableFeeders[0] ?? "Belum dipilih",
+        feeder: item.bays?.find(isArchiveFeederName)
+          ?? availableFeeders.find(isArchiveFeederName)
+          ?? "",
         category: "Belum dianalisis",
       });
     setMoveDialogItem(item);
@@ -432,19 +439,21 @@ export function StartScreen({
             <p>{fileNameOf(moveDialogItem.path)}</p>
             <label>
               Feeder
-              <select
+              <input
+                list="recent-record-feeder-options"
                 value={moveTarget.feeder}
                 onChange={(event) => setMoveTarget((folder) => ({ ...folder, feeder: event.target.value }))}
-              >
+                placeholder="Pilih atau masukkan feeder"
+              />
+              <datalist id="recent-record-feeder-options">
                 {[...new Set([
                   ...availableFeeders,
                   ...(moveDialogItem.bays ?? []),
-                  moveTarget.feeder,
                 ])]
-                  .filter(Boolean)
+                  .filter(isArchiveFeederName)
                   .sort((left, right) => left.localeCompare(right))
-                  .map((feeder) => <option key={feeder} value={feeder}>{feeder}</option>)}
-              </select>
+                  .map((feeder) => <option key={feeder} value={feeder} />)}
+              </datalist>
             </label>
             <label>
               Kategori
@@ -464,7 +473,7 @@ export function StartScreen({
               <button
                 type="button"
                 className="button-primary"
-                disabled={!moveTarget.feeder.trim() || !moveTarget.category.trim()}
+                disabled={!isArchiveFeederName(moveTarget.feeder) || !moveTarget.category.trim()}
                 onClick={submitMove}
               >
                 Pindahkan

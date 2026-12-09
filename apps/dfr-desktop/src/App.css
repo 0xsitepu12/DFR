@@ -430,7 +430,9 @@ select:focus-visible {
   font-size: 12px;
 }
 
-.recent-record-move-dialog select {
+.recent-record-move-dialog select,
+.recent-record-move-dialog input[list] {
+  width: 100%;
   min-height: 34px;
   padding: 4px 8px;
   border: 1px solid var(--line-strong);

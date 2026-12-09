@@ -59,7 +59,20 @@ export interface AnalysisArchiveFolder {
   category: string;
 }
 
+export function isArchiveFeederName(value: string) {
+  const feeder = value.trim();
+  return feeder.length > 0 && feeder.toLowerCase() !== "belum dipilih";
+}
+
 const STORAGE_KEY = "dfr.approvedAnalyses";
+
+function validatedFolder(folder: AnalysisArchiveFolder): AnalysisArchiveFolder {
+  const normalized = { feeder: folder.feeder.trim(), category: folder.category.trim() };
+  if (!isArchiveFeederName(normalized.feeder) || !normalized.category) {
+    throw new Error("Masukkan feeder dan pilih kategori tujuan.");
+  }
+  return normalized;
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -185,9 +198,7 @@ export function archiveRecentRecording(
   recording: RecentRecording,
   folder: AnalysisArchiveFolder,
 ): AnalysisArchiveEntry[] {
-  if (!folder.feeder.trim() || !folder.category.trim()) {
-    throw new Error("Pilih feeder dan kategori tujuan.");
-  }
+  const destination = validatedFolder(folder);
   const entries = loadAnalysisArchive();
   const matchingIds = new Set(
     entries
@@ -199,14 +210,14 @@ export function archiveRecentRecording(
   const updated = matchingIds.size > 0
     ? entries.map((entry) =>
       matchingIds.has(entry.id)
-        ? { ...entry, folderFeeder: folder.feeder, folderCategory: folder.category }
+        ? { ...entry, folderFeeder: destination.feeder, folderCategory: destination.category }
         : entry
     )
     : [{
       kind: "recording" as const,
       id: newAnalysisArchiveEntryId(),
-      folderFeeder: folder.feeder,
-      folderCategory: folder.category,
+      folderFeeder: destination.feeder,
+      folderCategory: destination.category,
       addedAt: new Date().toISOString(),
       recording,
     }, ...entries];
@@ -218,16 +229,14 @@ export function moveArchiveEntryInArchive(
   id: string,
   folder: AnalysisArchiveFolder,
 ): AnalysisArchiveEntry[] {
-  if (!folder.feeder.trim() || !folder.category.trim()) {
-    throw new Error("Pilih feeder dan kategori tujuan.");
-  }
+  const destination = validatedFolder(folder);
   const entries = loadAnalysisArchive();
   if (!entries.some((entry) => entry.id === id)) {
     throw new Error("Hasil analisis yang akan dipindahkan tidak ditemukan.");
   }
   const updated = entries.map((entry) =>
     entry.id === id
-      ? { ...entry, folderFeeder: folder.feeder, folderCategory: folder.category }
+      ? { ...entry, folderFeeder: destination.feeder, folderCategory: destination.category }
       : entry
   );
   persist(updated);

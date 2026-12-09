@@ -442,12 +442,6 @@
   border-top-color: #6b7079;
 }
 
-.eng-trend-swatch.nominal {
-  height: 0;
-  border-top: 2px dashed #6b7079;
-  border-radius: 0;
-}
-
 .eng-trend-swatch.marker {
   width: 0;
   height: 12px;

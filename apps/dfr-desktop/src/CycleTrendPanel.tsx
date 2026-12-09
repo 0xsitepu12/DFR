@@ -470,6 +470,12 @@ export function LineToLineVoltageChart({
     const valuesByCycle = metrics.lineToLineVoltageFundamentalRmsByCycleFullRecord;
     const cycleCount = valuesByCycle[0]?.length ?? 0;
     if (cycleCount === 0) return null;
+    const preTriggerCycles = Math.floor(record.triggerSampleIndex / Math.max(1, samplesPerCycle));
+    const baselineValues = valuesByCycle
+      .flatMap((values) => values.slice(0, preTriggerCycles))
+      .filter((value): value is number => value !== null && Number.isFinite(value));
+    const baselineRms = median(baselineValues);
+    const baselineKv = baselineRms === null ? null : baselineRms / 1000;
 
     const endMs = Math.min(cycleCount * cycleMs, triggerMs + TREND_AFTER_TRIGGER_MS);
     const shownCycles = Math.min(cycleCount, Math.ceil(endMs / cycleMs));
@@ -483,6 +489,7 @@ export function LineToLineVoltageChart({
     const lineToLineValues = series.flatMap((item) =>
       item.values.filter((value): value is number => value !== null),
     );
+    const chartMax = Math.max(0, baselineKv ?? 0, ...lineToLineValues);
     const data: ChartData<"line", { x: number; y: number | null }[]> = {
       datasets: series.map((item) => ({
         label: item.label,
@@ -502,7 +509,7 @@ export function LineToLineVoltageChart({
       y: {
         type: "linear",
         min: 0,
-        max: Math.max(165, Math.ceil(Math.max(150, ...lineToLineValues) * 1.1 / 10) * 10),
+        max: Math.max(10, Math.ceil(chartMax * 1.1 / 10) * 10),
         grid: { color: GRID },
         ticks: {
           color: TICK,
@@ -527,8 +534,11 @@ export function LineToLineVoltageChart({
       options,
       range,
       series,
+      baselineKv,
       plugins: [bandsPlugin([
-        { axis: "y", from: 150, to: 150, color: TICK, dashed: true },
+        ...(baselineKv === null
+          ? []
+          : [{ axis: "y" as const, from: baselineKv, to: baselineKv, color: TICK, dashed: true }]),
         ...markerLines,
       ])],
     };
@@ -569,7 +579,7 @@ export function LineToLineVoltageChart({
     <section className="panel eng-section eng-line-voltage" aria-labelledby="eng-line-voltage-title">
       <header className="eng-section-header">
         <h2 id="eng-line-voltage-title" className="eng-section-title">Tegangan antar-fasa</h2>
-        <span className="eng-section-meta">RMS fundamental · acuan nominal 150 kV</span>
+        <span className="eng-section-meta">RMS fundamental · acuan pra-gangguan</span>
       </header>
       {!view || !options ? (
         <p className="eng-empty">Menunggu pengukuran tegangan.</p>
@@ -587,7 +597,9 @@ export function LineToLineVoltageChart({
           <TrendLegend
             series={view.series}
             extras={[
-              { label: "Nominal 150 kV", swatch: "nominal" },
+              ...(view.baselineKv === null
+                ? []
+                : [{ label: `Pra-gangguan ${formatNumber(view.baselineKv, 0)} kV`, swatch: "baseline" as const }]),
               { label: "Penanda", swatch: "marker" },
             ]}
           />

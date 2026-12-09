@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { CAUSE_LABELS } from "./faultTree";
 import {
   analysisArchiveFolders,
+  isArchiveFeederName,
   type AnalysisArchiveEntry,
   type AnalysisArchiveFolder,
 } from "./analysisArchive";
@@ -66,7 +67,7 @@ export function AnalysisArchivePage({
       [...new Set([
         ...availableFeeders,
         ...entries.map((entry) => entry.folderFeeder),
-      ])].sort((left, right) => left.localeCompare(right)),
+      ])].filter(isArchiveFeederName).sort((left, right) => left.localeCompare(right)),
     [availableFeeders, entries],
   );
   const categoryOptions = useMemo(
@@ -83,7 +84,8 @@ export function AnalysisArchivePage({
 
   useEffect(() => {
     if (!contextMenu) return;
-    menuRef.current?.querySelector<HTMLSelectElement>("select")?.focus();
+    const feederInput = menuRef.current?.querySelector<HTMLInputElement>("input[list]");
+    (feederInput ?? menuRef.current?.querySelector<HTMLSelectElement>("select"))?.focus();
     function onPointerDown(event: PointerEvent) {
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       setContextMenu(null);
@@ -244,12 +246,15 @@ export function AnalysisArchivePage({
           <div className="analysis-archive-context-title">Pindahkan ke folder</div>
           <label>
             Feeder
-            <select
+            <input
+              list="analysis-archive-feeder-options"
               value={targetFolder.feeder}
               onChange={(event) => setTargetFolder((folder) => ({ ...folder, feeder: event.target.value }))}
-            >
-              {feederOptions.map((feeder) => <option key={feeder} value={feeder}>{feeder}</option>)}
-            </select>
+              placeholder="Pilih atau masukkan feeder"
+            />
+            <datalist id="analysis-archive-feeder-options">
+              {feederOptions.map((feeder) => <option key={feeder} value={feeder} />)}
+            </datalist>
           </label>
           <label>
             Kategori
@@ -268,8 +273,11 @@ export function AnalysisArchivePage({
               type="button"
               className="button-primary"
               disabled={
-                targetFolder.feeder === contextEntry.folderFeeder
-                && targetFolder.category === contextEntry.folderCategory
+                !isArchiveFeederName(targetFolder.feeder)
+                || (
+                  targetFolder.feeder === contextEntry.folderFeeder
+                  && targetFolder.category === contextEntry.folderCategory
+                )
               }
               onClick={() => {
                 onMove(contextEntry.id, targetFolder);

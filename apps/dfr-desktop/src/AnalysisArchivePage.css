@@ -179,7 +179,8 @@
   font-size: 11px;
 }
 
-.analysis-archive-context-menu select {
+.analysis-archive-context-menu select,
+.analysis-archive-context-menu input[list] {
   width: 100%;
   min-height: 32px;
   padding: 4px 8px;
@@ -191,7 +192,8 @@
   font-size: 12px;
 }
 
-.analysis-archive-context-menu select:focus-visible {
+.analysis-archive-context-menu select:focus-visible,
+.analysis-archive-context-menu input[list]:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
