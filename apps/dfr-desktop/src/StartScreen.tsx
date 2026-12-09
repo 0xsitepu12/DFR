@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { AnalysisArchivePage } from "./AnalysisArchivePage";
+import { AnalysisComparisonPage } from "./AnalysisComparisonPage";
 import "./AnalysisPage.css";
 import {
   isArchiveFeederName,
   type AnalysisArchiveEntry,
   type AnalysisArchiveFolder,
 } from "./analysisArchive";
+import type { AnalysisComparisonResult } from "./analysisComparison";
 import { CAUSE_LABELS } from "./faultTree";
 import { formatNumber, formatStationTime } from "./formatters";
-import { fileNameOf, folderOf, type RecentRecording } from "./recentRecordings";
+import { fileNameOf, folderOf, recordingPathKey, type RecentRecording } from "./recentRecordings";
 
 /** "Hari ini 14.05", "Kemarin 09.30" or "02/12/2026": when a recording was last opened. */
 function formatOpenedAt(openedAt: number, now = new Date()) {
@@ -59,6 +61,11 @@ export function StartScreen({
   onForget,
   showArchive,
   onToggleArchive,
+  showComparison,
+  onCompareRecent,
+  onExitComparison,
+  comparisonResults,
+  comparisonError,
   archiveEntries,
   availableFeeders,
   onMoveArchive,
@@ -72,6 +79,11 @@ export function StartScreen({
   onForget: (path: string) => void;
   showArchive: boolean;
   onToggleArchive: () => void;
+  showComparison: boolean;
+  onCompareRecent: (paths: string[]) => void;
+  onExitComparison: () => void;
+  comparisonResults: AnalysisComparisonResult[];
+  comparisonError: string;
   archiveEntries: AnalysisArchiveEntry[];
   availableFeeders: string[];
   onMoveArchive: (id: string, folder: AnalysisArchiveFolder) => void;
@@ -85,6 +97,8 @@ export function StartScreen({
   const returnFocusRef = useRef<HTMLTableRowElement | null>(null);
   const [recordingContextMenu, setRecordingContextMenu] = useState<RecordingContextMenuState | null>(null);
   const [moveDialogItem, setMoveDialogItem] = useState<RecentRecording | null>(null);
+  const [comparisonSelectionMode, setComparisonSelectionMode] = useState(false);
+  const [comparisonPaths, setComparisonPaths] = useState<string[]>([]);
   const [moveTarget, setMoveTarget] = useState<AnalysisArchiveFolder>({
     feeder: availableFeeders.find(isArchiveFeederName) ?? "",
     category: "Belum dianalisis",
@@ -144,6 +158,18 @@ export function StartScreen({
     [recent, needle],
   );
   const selected = visible.find((item) => item.path === selectedPath) ?? visible[0] ?? null;
+
+  useEffect(() => {
+    if (!showArchive) return;
+    setComparisonSelectionMode(false);
+    setComparisonPaths([]);
+  }, [showArchive]);
+
+  useEffect(() => {
+    setComparisonPaths((paths) =>
+      paths.filter((path) => recent.some((item) => recordingPathKey(item.path) === recordingPathKey(path))),
+    );
+  }, [recent]);
 
   function select(path: string, focus = false) {
     setSelectedPath(path);
@@ -210,7 +236,31 @@ export function StartScreen({
     if (onMoveRecentToArchive(moveDialogItem, moveTarget)) setMoveDialogItem(null);
   }
 
+  function onComparisonToolbarClick() {
+    if (showComparison) {
+      onExitComparison();
+    } else if (!comparisonSelectionMode) {
+      setComparisonSelectionMode(true);
+      setComparisonPaths([]);
+    } else if (comparisonPaths.length === 2) {
+      onCompareRecent(comparisonPaths);
+    } else {
+      setComparisonSelectionMode(false);
+      setComparisonPaths([]);
+    }
+  }
+
+  function toggleComparisonPath(path: string, checked: boolean) {
+    setComparisonPaths((current) => {
+      if (!checked) return current.filter((selectedPath) => selectedPath !== path);
+      const pathKey = recordingPathKey(path);
+      if (current.length >= 2 || current.some((selectedPath) => recordingPathKey(selectedPath) === pathKey)) return current;
+      return [...current, path];
+    });
+  }
+
   function onListKeyDown(event: KeyboardEvent<HTMLTableSectionElement>) {
+    if (comparisonSelectionMode && event.target instanceof HTMLInputElement) return;
     if (!selected) return;
     const index = visible.indexOf(selected);
     const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 };
@@ -223,10 +273,10 @@ export function StartScreen({
       select(visible[event.key === "Home" ? 0 : visible.length - 1].path, true);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      open(selected);
+      if (!comparisonSelectionMode) open(selected);
     } else if (event.key === "Delete") {
       event.preventDefault();
-      forget(selected);
+      if (!comparisonSelectionMode) forget(selected);
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       const row = rows.current.get(selected.path);
       if (!row) return;
@@ -239,9 +289,13 @@ export function StartScreen({
   return (
     <section
       className="start-screen"
-      aria-labelledby={showArchive ? "archive-title" : "start-title"}
+      aria-labelledby={showComparison ? "comparison-title" : showArchive ? "archive-title" : "start-title"}
     >
-      <div className="start-toolbar" role="toolbar" aria-label={showArchive ? "Arsip analisis" : "Rekaman"}>
+      <div
+        className="start-toolbar"
+        role="toolbar"
+        aria-label={showComparison ? "Perbandingan analisa" : showArchive ? "Arsip analisis" : "Rekaman"}
+      >
         <button
           className="button-primary start-toolbar-icon"
           onClick={onOpen}
@@ -257,7 +311,7 @@ export function StartScreen({
         <button
           className="button-subtle start-toolbar-icon"
           onClick={() => open(selected)}
-          disabled={showArchive || busy || !selected}
+          disabled={showArchive || showComparison || comparisonSelectionMode || busy || !selected}
           aria-label="Buka rekaman terpilih"
           title="Buka rekaman terpilih (Enter)"
         >
@@ -269,7 +323,7 @@ export function StartScreen({
         <button
           className="button-subtle start-toolbar-icon"
           onClick={() => forget(selected)}
-          disabled={showArchive || !selected}
+          disabled={showArchive || showComparison || comparisonSelectionMode || !selected}
           aria-label="Hapus rekaman dari daftar"
           title="Hapus dari daftar, file tidak dihapus (Del)"
         >
@@ -290,6 +344,32 @@ export function StartScreen({
             <path d="m5 9 1.7 1.7L11 6.5" />
           </svg>
         </button>
+        <button
+          type="button"
+          className="button-subtle start-toolbar-icon start-compare-toggle"
+          aria-label={
+            showComparison
+              ? "Kembali memilih file"
+              : comparisonSelectionMode
+                ? comparisonPaths.length === 2 ? "Bandingkan dua file" : "Batalkan pilih file"
+                : "Pilih file untuk dibandingkan"
+          }
+          aria-pressed={showComparison || comparisonSelectionMode}
+          title={
+            showComparison
+              ? "Kembali memilih file"
+              : comparisonSelectionMode
+                ? comparisonPaths.length === 2 ? "Bandingkan dua file" : "Batalkan pilih file"
+                : "Pilih file untuk dibandingkan"
+          }
+          onClick={onComparisonToolbarClick}
+          disabled={busy || showArchive}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M1.5 2.5h5v11h-5zM9.5 2.5h5v11h-5z" />
+            <path d="M3 5.5h2m-2 2h2m-2 2h2m5-4h2m-2 2h2m-2 2h2" />
+          </svg>
+        </button>
         <span className="start-toolbar-divider" aria-hidden="true" />
         <label className="start-filter">
           <span>Filter</span>
@@ -298,17 +378,29 @@ export function StartScreen({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Gardu, perangkat, bay, file"
-            disabled={showArchive ? archiveEntries.length === 0 : recent.length === 0}
+            disabled={showComparison || (showArchive ? archiveEntries.length === 0 : recent.length === 0)}
           />
         </label>
         <span className="start-toolbar-note">
-          {showArchive
+          {showComparison
+            ? "Pilih kembali file dari daftar rekaman untuk membandingkan."
+            : comparisonSelectionMode
+            ? `${comparisonPaths.length}/2 file dipilih · hasil akan dihitung ulang tanpa disimpan ke Analisa OK.`
+            : showArchive
             ? "Klik kanan hasil untuk memindahkannya ke folder feeder/kategori."
             : "Carrick / iQ-Plus · .cdf, .cdf.zip · seret file ke jendela untuk membuka"}
         </span>
       </div>
 
-      {showArchive ? (
+      {showComparison ? (
+        <AnalysisComparisonPage
+          results={comparisonResults}
+          selectedPaths={comparisonPaths}
+          isLoading={busy}
+          loadingPath={loadingPath}
+          error={comparisonError}
+        />
+      ) : showArchive ? (
         <AnalysisArchivePage
           entries={archiveEntries}
           availableFeeders={availableFeeders}
@@ -321,7 +413,9 @@ export function StartScreen({
         <div className="page-title-row">
           <h1 id="start-title">Rekaman DFR</h1>
           <p>
-            {recent.length === 0
+            {comparisonSelectionMode
+              ? "Pilih dua rekaman untuk menghitung ulang dan membandingkan analisanya."
+              : recent.length === 0
               ? "Buka file DFR untuk memulai analisis"
               : `${recent.length} file terakhir dibuka · klik dua kali atau Enter untuk membuka · klik kanan untuk pindahkan ke Analisa OK · Del untuk menghapus dari daftar`}
           </p>
@@ -331,6 +425,7 @@ export function StartScreen({
           <div className="panel start-list">
             <table className="eng-table start-table" role="grid" aria-labelledby="start-title">
               <colgroup>
+                {comparisonSelectionMode && <col className="col-compare-select" />}
                 <col className="col-trigger" />
                 <col className="col-station" />
                 <col className="col-device" />
@@ -342,6 +437,7 @@ export function StartScreen({
               </colgroup>
               <thead>
                 <tr>
+                  {comparisonSelectionMode && <th scope="col">Pilih</th>}
                   <th>Trigger</th>
                   <th>Gardu</th>
                   <th>Perangkat</th>
@@ -356,6 +452,9 @@ export function StartScreen({
                 {visible.map((item) => {
                   const isSelected = item === selected;
                   const bays = item.bays?.join(", ") ?? "—";
+                  const isComparisonSelected = comparisonPaths.some(
+                    (path) => recordingPathKey(path) === recordingPathKey(item.path),
+                  );
                   return (
                     <tr
                       key={item.path}
@@ -370,9 +469,24 @@ export function StartScreen({
                       aria-expanded={recordingContextMenu?.item.path === item.path}
                       aria-keyshortcuts="Shift+F10"
                       onClick={() => select(item.path)}
-                      onDoubleClick={() => open(item)}
+                      onDoubleClick={() => {
+                        if (!comparisonSelectionMode) open(item);
+                      }}
                       onContextMenu={(event) => onRecordingContextMenu(event, item)}
                     >
+                      {comparisonSelectionMode && (
+                        <td className="compare-select-cell">
+                          <input
+                            className="start-compare-checkbox"
+                            type="checkbox"
+                            checked={isComparisonSelected}
+                            disabled={!isComparisonSelected && comparisonPaths.length >= 2}
+                            onChange={(event) => toggleComparisonPath(item.path, event.target.checked)}
+                            aria-label={`Pilih ${fileNameOf(item.path)} untuk dibandingkan`}
+                            title="Pilih file ini untuk dihitung dan dibandingkan"
+                          />
+                        </td>
+                      )}
                       <td>{formatStationTime(item.triggerEpochSeconds, true)}</td>
                       <td title={item.stationName}>{item.stationName}</td>
                       <td title={item.deviceName}>{item.deviceName}</td>

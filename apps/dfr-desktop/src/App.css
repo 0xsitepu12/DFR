@@ -311,11 +311,13 @@ select:focus-visible {
   stroke-width: 1.35;
 }
 
-.start-archive-toggle {
+.start-archive-toggle,
+.start-compare-toggle {
   color: var(--blue-strong);
 }
 
-.start-archive-toggle[aria-pressed="true"] {
+.start-archive-toggle[aria-pressed="true"],
+.start-compare-toggle[aria-pressed="true"] {
   border-color: var(--blue);
   background: var(--blue-tint);
 }
@@ -476,6 +478,10 @@ select:focus-visible {
   table-layout: fixed;
 }
 
+.start-table .col-compare-select {
+  width: 54px;
+}
+
 .start-table .col-trigger {
   width: 178px;
 }
@@ -511,6 +517,21 @@ select:focus-visible {
 .start-table th.num,
 .start-table td.num {
   text-align: right;
+}
+
+.start-table .compare-select-cell {
+  text-align: center;
+}
+
+.start-compare-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.start-compare-checkbox:disabled {
+  cursor: not-allowed;
 }
 
 .start-table tbody tr {

@@ -65,6 +65,17 @@ export function fileNameOf(path: string) {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+export function recordingPathKey(path: string) {
+  const normalized = path
+    .replace(/\//g, "\\")
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\/, "")
+    .replace(/\\+$/, "");
+  return /^[a-z]:\\/i.test(normalized) || normalized.startsWith("\\\\")
+    ? normalized.toLocaleLowerCase("en-US")
+    : normalized;
+}
+
 export function folderOf(path: string) {
   const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
   return index > 0 ? path.slice(0, index) : "";

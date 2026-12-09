@@ -1,0 +1,151 @@
+.analysis-comparison-page {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  max-width: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.analysis-comparison-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+}
+
+.analysis-comparison-header h1,
+.analysis-comparison-empty h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.analysis-comparison-header p,
+.analysis-comparison-empty p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.analysis-comparison-selection-count {
+  flex: none;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: var(--blue-tint);
+  color: var(--blue-strong);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.analysis-comparison-results {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+
+.analysis-comparison-table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.analysis-comparison-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.analysis-comparison-table th,
+.analysis-comparison-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.analysis-comparison-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.analysis-comparison-table tbody th {
+  width: 150px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.analysis-comparison-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.analysis-comparison-details {
+  padding: 12px 14px;
+}
+
+.analysis-comparison-details summary {
+  width: fit-content;
+  color: var(--blue-strong);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.analysis-comparison-details .analysis-comparison-table-scroll {
+  margin-top: 10px;
+}
+
+.analysis-comparison-state {
+  display: inline-flex;
+  margin: 0 6px 4px 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.analysis-comparison-state.is-yes {
+  background: var(--pill-positive-bg);
+  color: var(--pill-positive-ink);
+}
+
+.analysis-comparison-state.is-no {
+  background: var(--pill-neutral-bg);
+  color: var(--pill-neutral-ink);
+}
+
+.analysis-comparison-measured,
+.analysis-comparison-table small {
+  display: block;
+}
+
+.analysis-comparison-table small {
+  margin-top: 3px;
+  color: var(--dim);
+}
+
+.analysis-comparison-empty {
+  padding: 18px;
+}
+
+@media (max-width: 700px) {
+  .analysis-comparison-header {
+    align-items: flex-start;
+  }
+}

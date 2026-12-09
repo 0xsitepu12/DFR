@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import { AnalysisPage } from "./AnalysisPage";
+import { analyzeRecordingForComparison, type AnalysisComparisonResult } from "./analysisComparison";
 import {
   addAnalysisToArchive,
   archiveRecentRecording,
@@ -75,6 +76,9 @@ function App() {
   const [selectedFeeder, setSelectedFeeder] = useState("");
   const [activeTab, setActiveTab] = useState<ActiveTab>("waveform");
   const [showArchive, setShowArchive] = useState(false);
+  const [showComparison, setShowComparison] = useState(false);
+  const [comparisonResults, setComparisonResults] = useState<AnalysisComparisonResult[]>([]);
+  const [comparisonError, setComparisonError] = useState("");
   const [archiveEntries, setArchiveEntries] = useState<AnalysisArchiveEntry[]>([]);
   const [sample, setSample] = useState(0);
   const [settings, setSettings] = useState<AnalysisSettings>(DEFAULT_SETTINGS);
@@ -240,6 +244,7 @@ function App() {
       setRecord(summary);
       setActiveTab("waveform");
       setShowArchive(false);
+      setShowComparison(false);
       setSelectedFeeder(summary.feeders[0]?.name ?? "");
       setSample(summary.triggerSampleIndex);
       setLightningActivity("unset");
@@ -271,6 +276,7 @@ function App() {
     setSelectedFeeder("");
     setActiveTab("waveform");
     setShowArchive(false);
+    setShowComparison(false);
     setTimeBounds(null);
     setError("");
     setArchiveNotice("");
@@ -346,11 +352,37 @@ function App() {
       setArchiveEntries(archiveRecentRecording(recording, folder));
       setRecent((previous) => forgetRecording(previous, recording.path));
       setShowArchive(true);
+      setShowComparison(false);
       setArchiveNotice(`Rekaman dipindahkan ke Analisa OK / ${folder.feeder} / ${folder.category}.`);
       return true;
     } catch (reason) {
       setError(`Gagal memindahkan rekaman: ${String(reason)}`);
       return false;
+    }
+  }
+
+  async function compareRecentRecordings(paths: string[]) {
+    setShowArchive(false);
+    setShowComparison(true);
+    setComparisonResults([]);
+    setComparisonError("");
+    setBusy(true);
+    try {
+      const results: AnalysisComparisonResult[] = [];
+      for (const path of paths) {
+        setLoadingPath(path);
+        try {
+          results.push(await analyzeRecordingForComparison(path, settings));
+        } catch (reason) {
+          throw new Error(`${fileNameOf(path)}: ${String(reason)}`);
+        }
+      }
+      setComparisonResults(results);
+    } catch (reason) {
+      setComparisonError(String(reason));
+    } finally {
+      setBusy(false);
+      setLoadingPath(null);
     }
   }
 
@@ -465,7 +497,15 @@ function App() {
           onOpenRecent={(path) => void loadRecording(path)}
           onForget={(path) => setRecent((previous) => forgetRecording(previous, path))}
           showArchive={showArchive}
-          onToggleArchive={() => setShowArchive((current) => !current)}
+          onToggleArchive={() => {
+            setShowComparison(false);
+            setShowArchive((current) => !current);
+          }}
+          showComparison={showComparison}
+          onCompareRecent={(paths) => void compareRecentRecordings(paths)}
+          onExitComparison={() => setShowComparison(false)}
+          comparisonResults={comparisonResults}
+          comparisonError={comparisonError}
           archiveEntries={archiveEntries}
           availableFeeders={archiveFeeders}
           onMoveArchive={moveArchivedAnalysis}
