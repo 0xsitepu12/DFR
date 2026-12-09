@@ -1,6 +1,6 @@
 use dfr_core::analysis::{
-    Phase,
     classify::{FaultType, PhaseCurrents},
+    Phase,
 };
 use dfr_core::model::AnalogChannel;
 use serde::Serialize;
@@ -26,6 +26,8 @@ pub(super) struct ChecklistMetrics {
     pub(super) current_fundamental_rms_by_cycle_full_record: Vec<Vec<Option<f64>>>,
     /// Per-cycle fundamental RMS of VR, VS and VT over the whole recording, for the trend chart.
     pub(super) voltage_fundamental_rms_by_cycle_full_record: Vec<Vec<Option<f64>>>,
+    /// Per-cycle fundamental RMS of VRS, VST and VTR from synchronized phase samples.
+    pub(super) line_to_line_voltage_fundamental_rms_by_cycle_full_record: Vec<Vec<Option<f64>>>,
 }
 
 #[derive(Serialize)]
@@ -344,6 +346,26 @@ pub(super) fn spectral_metrics_by_cycle(
         .collect()
 }
 
+pub(super) fn difference_fundamental_rms_by_cycle(
+    first: &[f32],
+    second: &[f32],
+    samples_per_cycle: usize,
+) -> Result<Vec<Option<f64>>, String> {
+    if first.len() != second.len() {
+        return Err("Jumlah sampel tegangan fasa tidak sinkron.".to_string());
+    }
+
+    let difference = first
+        .iter()
+        .zip(second)
+        .map(|(first, second)| first - second)
+        .collect::<Vec<_>>();
+    Ok(spectral_metrics_by_cycle(&difference, samples_per_cycle)?
+        .into_iter()
+        .map(|cycle| cycle.map(|metrics| metrics.fundamental_rms))
+        .collect())
+}
+
 fn rms(samples: &[f32]) -> Result<f64, String> {
     if samples.is_empty() {
         return Err("Rentang sampel kosong untuk menghitung RMS.".to_string());
@@ -430,6 +452,34 @@ mod tests {
 
         assert!(clean_ripple < 0.001);
         assert!((19.0..21.0).contains(&distorted_ripple));
+    }
+
+    #[test]
+    fn phase_difference_rms_uses_synchronized_samples() {
+        let samples_per_cycle = 100;
+        let first = (0..samples_per_cycle * 2)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * (index % samples_per_cycle) as f64
+                    / samples_per_cycle as f64;
+                angle.cos() as f32
+            })
+            .collect::<Vec<_>>();
+        let second = (0..samples_per_cycle * 2)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * (index % samples_per_cycle) as f64
+                    / samples_per_cycle as f64;
+                (angle - 2.0 * std::f64::consts::PI / 3.0).cos() as f32
+            })
+            .collect::<Vec<_>>();
+
+        let rms_by_cycle = difference_fundamental_rms_by_cycle(&first, &second, samples_per_cycle)
+            .expect("synchronized phase samples should produce line-to-line RMS values");
+        let expected = (3.0_f64 / 2.0).sqrt();
+
+        assert_eq!(rms_by_cycle.len(), 2);
+        assert!(rms_by_cycle
+            .iter()
+            .all(|value| value.is_some_and(|rms| (rms - expected).abs() < 1e-5)));
     }
 
     #[test]

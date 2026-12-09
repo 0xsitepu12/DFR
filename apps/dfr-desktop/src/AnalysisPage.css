@@ -258,6 +258,28 @@
   font-weight: 600;
 }
 
+.eng-measurements-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(360px, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+
+.eng-line-voltage {
+  min-width: 0;
+}
+
+.eng-line-voltage-figure {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 10px 10px;
+}
+
 .eng-channel-dot {
   display: inline-block;
   width: 7px;
@@ -268,7 +290,7 @@
 }
 
 /* ---- Decisions and causes ---- */
-/* Per-cycle trend: two charts side by side, each with its caption and legend. */
+/* Per-cycle trends keep each chart, caption, and legend together. */
 .eng-trend-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -381,6 +403,20 @@
   height: 3px;
 }
 
+.eng-trend-line.dashed,
+.eng-trend-line.dotted {
+  height: 0;
+  border-radius: 0;
+}
+
+.eng-trend-line.dashed {
+  border-top: 2px dashed;
+}
+
+.eng-trend-line.dotted {
+  border-top: 2px dotted;
+}
+
 .eng-trend-swatch {
   width: 14px;
   height: 10px;
@@ -404,6 +440,12 @@
 
 .eng-trend-swatch.baseline {
   border-top-color: #6b7079;
+}
+
+.eng-trend-swatch.nominal {
+  height: 0;
+  border-top: 2px dashed #6b7079;
+  border-radius: 0;
 }
 
 .eng-trend-swatch.marker {
@@ -495,44 +537,100 @@
   color: var(--dim);
 }
 
+.eng-cause-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.eng-cause-source > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
 .eng-causes {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 3px;
   margin: 0;
-  padding: 6px 12px 10px;
+  padding: 8px 12px 10px;
   list-style: none;
 }
 
 .eng-causes li {
   display: grid;
-  grid-template-columns: 130px minmax(0, 1fr) 44px;
+  grid-template-columns: 24px minmax(105px, 0.9fr) minmax(60px, 1.1fr) 42px;
   align-items: center;
-  gap: 10px;
-  min-height: 30px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-left: 3px solid transparent;
+  border-radius: 4px;
   color: var(--muted);
 }
 
 .eng-causes li[data-active] {
-  color: var(--text);
+  background: var(--blue-wash);
+  border-left-color: var(--blue);
+  color: var(--blue-strong);
   font-weight: 600;
+}
+
+.eng-cause-rank {
+  color: var(--dim);
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10px;
+}
+
+.eng-causes li[data-active] .eng-cause-rank {
+  color: var(--blue-strong);
+}
+
+.eng-cause-name {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+}
+
+.eng-cause-status {
+  padding: 2px 5px;
+  border: 1px solid var(--blue-tint);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--blue-strong);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .eng-cause-bar {
   height: 6px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--rule);
 }
 
 .eng-cause-bar i {
   display: block;
   height: 100%;
-  border-radius: 3px;
-  background: #9aa0a8;
-}
-
-.eng-causes li:first-child .eng-cause-bar i {
-  background: var(--text);
+  border-radius: inherit;
+  background: var(--line-strong);
 }
 
 /* The flowchart's own result carries the screen's one data hue. */
@@ -542,6 +640,13 @@
 
 .eng-cause-value {
   text-align: right;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.eng-causes li[data-active] .eng-cause-value {
+  color: var(--blue-strong);
+  font-weight: 700;
 }
 
 /* The method note closes the cause card, so it ends level with the decision table. */
@@ -559,8 +664,25 @@
   line-height: 1.5;
 }
 
+.eng-footnote strong {
+  margin-right: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 1450px) {
+  .eng-measurements-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1180px) {
-  .eng-bottom,
+  .eng-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .eng-trend-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -571,7 +693,21 @@
   }
 }
 
+@media (max-width: 480px) {
+  .eng-causes li {
+    grid-template-columns: 20px minmax(76px, 0.85fr) minmax(40px, 1fr) 38px;
+    gap: 6px;
+    padding-right: 5px;
+    padding-left: 5px;
+  }
+}
+
 @media (max-width: 820px) {
+  .eng-trend + .eng-trend {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
   .eng-result {
     grid-template-columns: minmax(0, 1fr);
   }

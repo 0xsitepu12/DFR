@@ -41,7 +41,7 @@ import type {
   HarmonicSpectrum,
   RecordSummary,
 } from "./types";
-import { CycleTrendPanel } from "./CycleTrendPanel";
+import { CycleTrendPanel, LineToLineVoltageChart } from "./CycleTrendPanel";
 import "./AnalysisPage.css";
 
 interface AnalysisPageProps {
@@ -96,6 +96,7 @@ function stateTag(state: FlowElementState) {
 }
 
 export function AnalysisPage(props: AnalysisPageProps) {
+  const feeder = props.record.feeders.find((item) => item.name === props.selectedFeederName) ?? null;
   return (
     <section className="page-content eng-page" aria-labelledby="eng-page-title">
       <TitleRow {...props} />
@@ -103,12 +104,20 @@ export function AnalysisPage(props: AnalysisPageProps) {
       <ResultStrip {...props} />
       <CycleTrendPanel
         record={props.record}
-        feeder={props.record.feeders.find((item) => item.name === props.selectedFeederName) ?? null}
+        feeder={feeder}
         metrics={props.metrics}
         criteria={props.criteria}
         durationMarkers={props.durationMarkers}
       />
-      <ChannelTable {...props} />
+      <div className="eng-measurements-grid">
+        <ChannelTable {...props} />
+        <LineToLineVoltageChart
+          record={props.record}
+          feeder={feeder}
+          metrics={props.metrics}
+          durationMarkers={props.durationMarkers}
+        />
+      </div>
       <div className="eng-bottom">
         <DecisionTable {...props} />
         <CauseRanking {...props} />
@@ -435,26 +444,46 @@ function CauseRanking({ likelihood, tree, metrics }: AnalysisPageProps) {
     <section className="panel eng-section eng-cause-card" aria-labelledby="eng-cause-title">
       <header className="eng-section-header">
         <h2 id="eng-cause-title" className="eng-section-title">Kemungkinan penyebab</h2>
-        <span className="eng-section-meta">◆ hasil flowchart</span>
+        <span className="eng-cause-source">
+          <span aria-hidden="true" />
+          Hasil flowchart
+        </span>
       </header>
       {metrics && likelihood ? (
         <ol className="eng-causes">
-          {likelihood.ranked.map((cause) => (
-            <li key={cause.key} data-active={tree.activeOutcome === cause.key || undefined}>
-              <span className="eng-cause-name">
-                {tree.activeOutcome === cause.key ? "◆ " : ""}{cause.label}
-              </span>
-              <span className="eng-cause-bar" aria-hidden="true">
-                <i style={{ width: `${Math.min(100, cause.percent)}%` }} />
-              </span>
-              <span className="eng-cause-value">{formatLikelihood(cause.percent)}</span>
-            </li>
-          ))}
+          {likelihood.ranked.map((cause, index) => {
+            const active = tree.activeOutcome === cause.key;
+            const score = Math.max(0, Math.min(100, cause.percent));
+            return (
+              <li key={cause.key} data-active={active || undefined}>
+                <span className="eng-cause-rank" aria-hidden="true">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <span className="eng-cause-name">
+                  {cause.label}
+                  {active && <span className="eng-cause-status">Alur aktif</span>}
+                </span>
+                <span
+                  className="eng-cause-bar"
+                  role="progressbar"
+                  aria-label={`Skor keyakinan aturan untuk ${cause.label}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={score}
+                  aria-valuetext={formatLikelihood(cause.percent)}
+                >
+                  <i style={{ width: `${score}%` }} />
+                </span>
+                <span className="eng-cause-value">{formatLikelihood(cause.percent)}</span>
+              </li>
+            );
+          })}
         </ol>
       ) : (
         <p className="eng-empty">Menunggu pengukuran.</p>
       )}
       <p className="eng-footnote">
+        <strong>Catatan</strong>
         Indikasi berbasis ambang, bukan keputusan proteksi. Persentase adalah skor keyakinan
         aturan, bukan probabilitas statistik.
       </p>

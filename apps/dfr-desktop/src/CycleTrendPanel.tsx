@@ -134,6 +134,7 @@ interface Series {
   color: string;
   values: (number | null)[];
   bold?: boolean;
+  lineStyle?: "dashed" | "dotted";
 }
 
 export function CycleTrendPanel({
@@ -194,13 +195,13 @@ export function CycleTrendPanel({
         ),
       };
     });
-
     const toData = (series: Series[], floor?: number): ChartData<"line", { x: number; y: number | null }[]> => ({
       datasets: series.map((item) => ({
         label: item.label,
         borderColor: item.color,
         backgroundColor: item.color,
         borderWidth: item.bold ? 2.25 : 1.25,
+        borderDash: item.lineStyle === "dashed" ? [5, 3] : item.lineStyle === "dotted" ? [1, 3] : undefined,
         data: item.values.map((value, cycle) => ({
           x: xOf(cycle),
           y: value === null ? null : floor === undefined ? value : Math.max(floor, value),
@@ -243,22 +244,26 @@ export function CycleTrendPanel({
       CURRENT_FLOOR_AMPS * 10,
       ...currents.flatMap((item) => item.values.filter((value): value is number => value !== null)),
     );
+    const autoCurrentMax = 10 ** (Math.ceil(Math.log10(currentMax)) + 1);
     const currentOptions = baseOptions((value) => `${formatNumber(value, 1)} A`, ...range);
     currentOptions.scales = {
       ...currentOptions.scales,
       y: {
         type: "logarithmic",
         min: CURRENT_FLOOR_AMPS,
-        max: 10 ** Math.ceil(Math.log10(currentMax)),
+        max: autoCurrentMax,
         grid: { color: GRID },
         ticks: {
           color: TICK,
           font: { size: 11 },
-          // Only the decades: 1, 10, 100, 1k, 10k A.
+          // Show only decade labels; one extra decade keeps large peaks off the top edge.
           callback: (value) => {
-            const exponent = Math.log10(Number(value));
+            const numericValue = Number(value);
+            const exponent = Math.log10(numericValue);
             if (Math.abs(exponent - Math.round(exponent)) > 1e-9) return "";
-            return Number(value) >= 1000 ? `${formatNumber(Number(value) / 1000, 0)}k` : formatNumber(Number(value), 0);
+            return numericValue >= 1000
+              ? `${formatNumber(numericValue / 1000, 0)}k`
+              : formatNumber(numericValue, 0);
           },
         },
         afterFit: (scale) => {
@@ -299,7 +304,6 @@ export function CycleTrendPanel({
         },
       },
     };
-
     return {
       range,
       currents,
@@ -447,18 +451,167 @@ export function CycleTrendPanel({
   );
 }
 
+export function LineToLineVoltageChart({
+  record,
+  feeder,
+  metrics,
+  durationMarkers,
+}: {
+  record: RecordSummary;
+  feeder: FeederSummary | null;
+  metrics: ChecklistMetrics | null;
+  durationMarkers: DurationMarkers;
+}) {
+  const samplesPerCycle = Math.round(record.sampleRateHz / record.lineFrequencyHz);
+  const cycleMs = (samplesPerCycle / record.sampleRateHz) * 1000;
+  const triggerMs = (record.triggerSampleIndex / record.sampleRateHz) * 1000;
+  const view = useMemo(() => {
+    if (!metrics || !feeder) return null;
+    const valuesByCycle = metrics.lineToLineVoltageFundamentalRmsByCycleFullRecord;
+    const cycleCount = valuesByCycle[0]?.length ?? 0;
+    if (cycleCount === 0) return null;
+
+    const endMs = Math.min(cycleCount * cycleMs, triggerMs + TREND_AFTER_TRIGGER_MS);
+    const shownCycles = Math.min(cycleCount, Math.ceil(endMs / cycleMs));
+    const range: [number, number] = [-triggerMs, endMs - triggerMs];
+    const series: Series[] = valuesByCycle.map((values, index) => ({
+      label: ["VRS", "VST", "VTR"][index],
+      color: channelColor([feeder.vr, feeder.vs, feeder.vt][index]),
+      values: values.slice(0, shownCycles).map((value) => value === null ? null : value / 1000),
+      lineStyle: index === 1 ? "dashed" : index === 2 ? "dotted" : undefined,
+    }));
+    const lineToLineValues = series.flatMap((item) =>
+      item.values.filter((value): value is number => value !== null),
+    );
+    const data: ChartData<"line", { x: number; y: number | null }[]> = {
+      datasets: series.map((item) => ({
+        label: item.label,
+        borderColor: item.color,
+        backgroundColor: item.color,
+        borderWidth: 1.5,
+        borderDash: item.lineStyle === "dashed" ? [5, 3] : item.lineStyle === "dotted" ? [1, 3] : undefined,
+        data: item.values.map((value, cycle) => ({
+          x: (cycle + 0.5) * cycleMs - triggerMs,
+          y: value,
+        })),
+      })),
+    };
+    const options = baseOptions((value) => `${formatNumber(value, 0)} kV`, ...range);
+    options.scales = {
+      ...options.scales,
+      y: {
+        type: "linear",
+        min: 0,
+        max: Math.max(165, Math.ceil(Math.max(150, ...lineToLineValues) * 1.1 / 10) * 10),
+        grid: { color: GRID },
+        ticks: {
+          color: TICK,
+          font: { size: 11 },
+          maxTicksLimit: 7,
+          callback: (value) => formatNumber(Number(value), 0),
+        },
+        afterFit: (scale) => {
+          scale.width = 44;
+        },
+      },
+    };
+    const markerLines: Band[] = durationMarkers.map((ms, index) => ({
+      axis: "x",
+      from: ms - triggerMs,
+      to: ms - triggerMs,
+      color: MARKER_COLORS[index],
+      dashed: true,
+    }));
+    return {
+      data,
+      options,
+      range,
+      series,
+      plugins: [bandsPlugin([
+        { axis: "y", from: 150, to: 150, color: TICK, dashed: true },
+        ...markerLines,
+      ])],
+    };
+  }, [cycleMs, durationMarkers, feeder, metrics, triggerMs]);
+
+  const [zoom, setZoom] = useState<{ record: RecordSummary; range: [number, number] } | null>(null);
+  const visible = view && zoom?.record === record ? zoom.range : view?.range ?? null;
+  const fullSpan = view ? view.range[1] - view.range[0] : 0;
+  const minSpan = Math.min(fullSpan, MIN_VISIBLE_CYCLES * cycleMs);
+  const canZoomIn = visible !== null && visible[1] - visible[0] > minSpan + 1e-6;
+  const canZoomOut = visible !== null && visible[1] - visible[0] < fullSpan - 1e-6;
+
+  function zoomBy(factor: number) {
+    if (!view || !visible) return;
+    const [fullMin, fullMax] = view.range;
+    const [min, max] = visible;
+    const markerMiddle = (durationMarkers[0] + durationMarkers[1]) / 2 - triggerMs;
+    const centre = markerMiddle > min && markerMiddle < max ? markerMiddle : (min + max) / 2;
+    const span = Math.min(fullSpan, Math.max(minSpan, (max - min) * factor));
+    if (span >= fullSpan - 1e-6) {
+      setZoom(null);
+      return;
+    }
+    const start = centre - span / 2;
+    const clamped = Math.min(Math.max(start, fullMin), fullMax - span);
+    setZoom({ record, range: [clamped, clamped + span] });
+  }
+
+  const options = useMemo<ChartOptions<"line"> | null>(() => {
+    if (!view || !visible) return null;
+    return {
+      ...view.options,
+      scales: { ...view.options.scales, x: { ...view.options.scales?.x, min: visible[0], max: visible[1] } },
+    };
+  }, [view, visible]);
+
+  return (
+    <section className="panel eng-section eng-line-voltage" aria-labelledby="eng-line-voltage-title">
+      <header className="eng-section-header">
+        <h2 id="eng-line-voltage-title" className="eng-section-title">Tegangan antar-fasa</h2>
+        <span className="eng-section-meta">RMS fundamental · acuan nominal 150 kV</span>
+      </header>
+      {!view || !options ? (
+        <p className="eng-empty">Menunggu pengukuran tegangan.</p>
+      ) : (
+        <figure className="eng-line-voltage-figure">
+          <div className="eng-trend-chart">
+            <Line data={view.data} options={options} plugins={view.plugins} />
+            <ZoomButtons
+              canZoomIn={canZoomIn}
+              canZoomOut={canZoomOut}
+              onZoomIn={() => zoomBy(1 / ZOOM_STEP)}
+              onZoomOut={() => zoomBy(ZOOM_STEP)}
+            />
+          </div>
+          <TrendLegend
+            series={view.series}
+            extras={[
+              { label: "Nominal 150 kV", swatch: "nominal" },
+              { label: "Penanda", swatch: "marker" },
+            ]}
+          />
+        </figure>
+      )}
+    </section>
+  );
+}
+
 function TrendLegend({
   series,
   extras,
 }: {
   series: Series[];
-  extras: { label: string; swatch: "zone" | "threshold" | "baseline" | "pole" | "marker" }[];
+  extras: { label: string; swatch: "zone" | "threshold" | "baseline" | "pole" | "marker" | "nominal" }[];
 }) {
   return (
     <ul className="eng-trend-legend">
       {series.map((item) => (
         <li key={item.label}>
-          <i className={`eng-trend-line${item.bold ? " bold" : ""}`} style={{ background: item.color }} />
+          <i
+            className={`eng-trend-line${item.bold ? " bold" : ""}${item.lineStyle ? ` ${item.lineStyle}` : ""}`}
+            style={item.lineStyle ? { borderTopColor: item.color } : { background: item.color }}
+          />
           {item.label}
         </li>
       ))}

@@ -87,6 +87,8 @@ export interface ChecklistMetrics {
   currentFundamentalRmsByCycleFullRecord: (number | null)[][];
   /** VR, VS, VT fundamental RMS per cycle over the whole recording. */
   voltageFundamentalRmsByCycleFullRecord: (number | null)[][];
+  /** VRS, VST, VTR fundamental RMS per cycle over the whole recording, in the source unit. */
+  lineToLineVoltageFundamentalRmsByCycleFullRecord: (number | null)[][];
 }
 
 export interface HarmonicSpectrum {

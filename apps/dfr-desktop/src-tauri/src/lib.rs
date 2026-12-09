@@ -18,9 +18,9 @@ use tauri::State;
 mod measurements;
 use measurements::{
     ChecklistMetrics, HarmonicChannel, HarmonicSpectrum, MAX_HARMONIC_ORDER, animal_criteria_met,
-    faulted_phase,
-    measure_channel_rms_change, measure_current_rms_change, measure_harmonic_content,
-    measure_voltage_rms_change, spectral_metrics_by_cycle,
+    difference_fundamental_rms_by_cycle, faulted_phase, measure_channel_rms_change,
+    measure_current_rms_change, measure_harmonic_content, measure_voltage_rms_change,
+    spectral_metrics_by_cycle,
 };
 
 /// Points per waveform sent to the chart; longer channels keep each bucket's min and max.
@@ -263,6 +263,20 @@ fn measure_checklist_signals(
             full_record_by_cycle(current_names(&feeder))?;
         let voltage_fundamental_rms_by_cycle_full_record =
             full_record_by_cycle(voltage_names(&feeder))?;
+        let phase_voltages = voltage_names(&feeder)
+            .into_iter()
+            .map(|name| full_channel(recording, name))
+            .collect::<CommandResult<Vec<_>>>()?;
+        let line_to_line_voltage_fundamental_rms_by_cycle_full_record = [(0, 1), (1, 2), (2, 0)]
+            .into_iter()
+            .map(|(first, second)| {
+                difference_fundamental_rms_by_cycle(
+                    &phase_voltages[first].samples[..recording.sample_count],
+                    &phase_voltages[second].samples[..recording.sample_count],
+                    samples_per_cycle,
+                )
+            })
+            .collect::<CommandResult<Vec<_>>>()?;
 
         Ok(ChecklistMetrics {
             baseline_start_sample,
@@ -295,6 +309,7 @@ fn measure_checklist_signals(
             ground_fundamental_rms_by_cycle_full_record,
             current_fundamental_rms_by_cycle_full_record,
             voltage_fundamental_rms_by_cycle_full_record,
+            line_to_line_voltage_fundamental_rms_by_cycle_full_record,
         })
     })
 }
