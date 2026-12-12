@@ -693,7 +693,7 @@ function DecisionComparison({ sides }: { sides: [Side, Side] }) {
                   {cells.map((cell) => (
                     <Fragment key={cell.side.label}>
                       <td className="is-text cmp-measured">
-                        {cell.parts.map((part) => <div key={part.label}>{part.measured}</div>)}
+                        {cell.parts.map((part) => <div key={part.label}>{keepPairs(part.measured)}</div>)}
                       </td>
                       <td className="cmp-decision-state">
                         <span className={`eng-tag ${cell.tag.className}`}>{cell.tag.label}</span>
@@ -781,6 +781,46 @@ function CauseComparison({ sides }: { sides: [Side, Side] }) {
  * The harmonic panel of the Grafik tab for A and B side by side: THD per phase, then orders
  * 2–10 per phase. One Tegangan/Arus switch drives both, and both charts share their y axis.
  */
+/** Keeps "T 11,4%" and "30,5 A" on one line where a measured value wraps. */
+function keepPairs(text: string) {
+  return text
+    .replace(/\b(R|S|T|IN|IR|IS|IT) (?=[\d−+])/g, "$1 ")
+    .replace(/(\d) (?=(?:A|kV|V|pu|ms)\b)/g, "$1 ");
+}
+
+/** Bars of one recording's spectrum, on a scale up to its own highest order. */
+function harmonicOptions(peak: number): ChartOptions<"bar"> {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: (context) => `${context.dataset.label}: ${formatNumber(Number(context.parsed.y))}%`,
+        },
+      },
+    },
+    scales: {
+      x: {
+        ticks: { color: "#555b63", font: { size: 11 }, maxTicksLimit: 9, maxRotation: 0 },
+        grid: { display: false },
+      },
+      y: {
+        min: 0,
+        suggestedMax: peak > 0 ? peak * 1.1 : 1,
+        ticks: { color: "#555b63", font: { size: 11 }, maxTicksLimit: 5, callback: (value) => `${formatNumber(Number(value), 1)}%` },
+        grid: { color: "#e8ebef" },
+        afterFit: (scale) => {
+          scale.width = 52;
+        },
+      },
+    },
+  };
+}
+
 function HarmonicComparison({ sides }: { sides: [Side, Side] }) {
   const [signalType, setSignalType] = useState<"voltage" | "current">("voltage");
 
@@ -797,43 +837,15 @@ function HarmonicComparison({ sides }: { sides: [Side, Side] }) {
           maxBarThickness: 14,
         })),
       };
-      return { side, data };
+      // Each recording on its own scale, so a small spectrum is not flattened by a large one.
+      const peak = Math.max(0, ...data.datasets.flatMap((dataset) =>
+        dataset.data.filter((value): value is number => value !== null && Number.isFinite(value)),
+      ));
+      return { side, data, options: harmonicOptions(peak) };
     });
-    const peak = Math.max(0, ...charts.flatMap(({ data }) => data.datasets.flatMap((dataset) =>
-      dataset.data.filter((value): value is number => value !== null && Number.isFinite(value)),
-    )));
-    const options: ChartOptions<"bar"> = {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      interaction: { mode: "index", intersect: false },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: (context) => `${context.dataset.label}: ${formatNumber(Number(context.parsed.y))}%`,
-          },
-        },
-      },
-      scales: {
-        x: {
-          ticks: { color: "#555b63", font: { size: 11 }, maxTicksLimit: 9, maxRotation: 0 },
-          grid: { display: false },
-        },
-        y: {
-          min: 0,
-          // One scale for A and B, so equal bars mean equal distortion.
-          suggestedMax: peak > 0 ? peak * 1.1 : 1,
-          ticks: { color: "#555b63", font: { size: 11 }, maxTicksLimit: 5, callback: (value) => `${formatNumber(Number(value), 1)}%` },
-          grid: { color: "#e8ebef" },
-          afterFit: (scale) => {
-            scale.width = 52;
-          },
-        },
-      },
-    };
-    return { charts, options };
+    return { charts };
   }, [sides, signalType]);
+
 
   return (
     <section className="panel eng-section cmp-harmonics" aria-labelledby="cmp-harmonic-title">
@@ -854,7 +866,7 @@ function HarmonicComparison({ sides }: { sides: [Side, Side] }) {
         </div>
       </header>
       <div className="cmp-harmonic-columns">
-        {view.charts.map(({ side, data }) => {
+        {view.charts.map(({ side, data, options }) => {
           const spectrum = side.measurement.harmonics;
           return (
             <div key={side.label} className="cmp-harmonic-side" data-side={side.label}>
@@ -882,7 +894,7 @@ function HarmonicComparison({ sides }: { sides: [Side, Side] }) {
               </div>
               <div className="harmonic-chart cmp-harmonic-chart">
                 {spectrum[signalType].some((channel) => channel.thdPercent !== null) ? (
-                  <Bar data={data} options={view.options} />
+                  <Bar data={data} options={options} />
                 ) : (
                   <p className="harmonic-message">Komponen fundamental tidak terdeteksi; THD tidak dapat dihitung.</p>
                 )}

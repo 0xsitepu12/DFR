@@ -51,10 +51,19 @@ export interface Band {
   dash?: number[];
 }
 
+/**
+ * A chart takes its plugins only when it is created, so the bands also give a key: a chart
+ * keyed by it is drawn anew when they change (a threshold, a marker, another feeder).
+ */
+export type BandsPlugin = Plugin<"line"> & { key: string };
+
 /** Draws the bands under the traces. */
-export function bandsPlugin(bands: Band[]): Plugin<"line"> {
+export function bandsPlugin(bands: Band[]): BandsPlugin {
   return {
     id: "cycleTrendBands",
+    key: bands
+      .map((band) => [band.axis, band.from, band.to, band.color, band.dashed ? "dashed" : "", band.dash?.join(",") ?? ""].join(":"))
+      .join("|"),
     beforeDatasetsDraw(chart) {
       const { ctx, chartArea, scales } = chart;
       ctx.save();
@@ -318,13 +327,13 @@ export function CycleTrendPanel({
       currentOptions,
       groundOptions,
       voltageOptions,
-      currentPlugins: [bandsPlugin([...poleOpenBands, ...markerLines])],
-      groundPlugins: [bandsPlugin([...poleOpenBands, ...riseBand, ...baselineLine, ...thresholdLine, ...markerLines])],
-      voltagePlugins: [bandsPlugin([
+      currentBands: bandsPlugin([...poleOpenBands, ...markerLines]),
+      groundBands: bandsPlugin([...poleOpenBands, ...riseBand, ...baselineLine, ...thresholdLine, ...markerLines]),
+      voltageBands: bandsPlugin([
         { axis: "y", from: PHASE_VOLTAGE_RANGE_PU[0], to: PHASE_VOLTAGE_RANGE_PU[1], color: ZONE },
         ...poleOpenBands,
         ...markerLines,
-      ])],
+      ]),
       hasPoleOpen: poleOpenBands.length > 0,
     };
   }, [cycleMs, durationMarkers, feeder, metrics, preTriggerCycles, rise, triggerMs]);
@@ -395,7 +404,7 @@ export function CycleTrendPanel({
               <span>Kutub terbuka: arus fasa &lt; 10% arus sebelum trigger</span>
             </figcaption>
             <div className="eng-trend-chart">
-              <Line data={view.currentData} options={windowed.current} plugins={view.currentPlugins} />
+              <Line key={view.currentBands.key} data={view.currentData} options={windowed.current} plugins={[view.currentBands]} />
               {zoomButtons}
             </div>
             <TrendLegend
@@ -415,7 +424,7 @@ export function CycleTrendPanel({
               </span>
             </figcaption>
             <div className="eng-trend-chart">
-              <Line data={view.groundData} options={windowed.ground} plugins={view.groundPlugins} />
+              <Line key={view.groundBands.key} data={view.groundData} options={windowed.ground} plugins={[view.groundBands]} />
               {zoomButtons}
             </div>
             <TrendLegend
@@ -435,7 +444,7 @@ export function CycleTrendPanel({
               <span>Terhadap tegangan sebelum trigger · pita {formatNumber(PHASE_VOLTAGE_RANGE_PU[0], 1)}–{formatNumber(PHASE_VOLTAGE_RANGE_PU[1], 1)} pu</span>
             </figcaption>
             <div className="eng-trend-chart">
-              <Line data={view.voltageData} options={windowed.voltage} plugins={view.voltagePlugins} />
+              <Line key={view.voltageBands.key} data={view.voltageData} options={windowed.voltage} plugins={[view.voltageBands]} />
               {zoomButtons}
             </div>
             <TrendLegend
@@ -537,12 +546,12 @@ export function LineToLineVoltageChart({
       range,
       series,
       baselineKv,
-      plugins: [bandsPlugin([
+      bands: bandsPlugin([
         ...(baselineKv === null
           ? []
           : [{ axis: "y" as const, from: baselineKv, to: baselineKv, color: TICK, dashed: true }]),
         ...markerLines,
-      ])],
+      ]),
     };
   }, [cycleMs, durationMarkers, feeder, metrics, triggerMs]);
 
@@ -588,7 +597,7 @@ export function LineToLineVoltageChart({
       ) : (
         <figure className="eng-line-voltage-figure">
           <div className="eng-trend-chart">
-            <Line data={view.data} options={options} plugins={view.plugins} />
+            <Line key={view.bands.key} data={view.data} options={options} plugins={[view.bands]} />
             <ZoomButtons
               canZoomIn={canZoomIn}
               canZoomOut={canZoomOut}

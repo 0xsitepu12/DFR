@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { ChartData, ChartOptions, Plugin } from "chart.js";
+import type { ChartData, ChartOptions } from "chart.js";
 import { Line } from "react-chartjs-2";
 import type { ComparisonEvaluation, ComparisonMeasurement } from "./analysisComparison";
 import { median, PHASE_VOLTAGE_RANGE_PU } from "./criteria";
@@ -275,7 +275,7 @@ export function ComparisonTrends({ sides }: { sides: TrendSide[] }) {
           trend,
           base: quantity.options(trend),
           data: lineData(quantity.series(trend), quantity.bold),
-          plugins: [bandsPlugin([...quantity.bands(trend), ...markerLines(trend)])] as Plugin<"line">[],
+          bands: bandsPlugin([...quantity.bands(trend), ...markerLines(trend)]),
           phases: quantity.series(trend),
         })),
       })),
@@ -398,7 +398,7 @@ export function ComparisonTrends({ sides }: { sides: TrendSide[] }) {
                   </ul>
                 </figcaption>
                 <div className="eng-trend-chart">
-                  <Line data={cell.data} options={cell.options} plugins={cell.plugins} />
+                  <Line key={cell.bands.key} data={cell.data} options={cell.options} plugins={[cell.bands]} />
                 </div>
               </figure>
             )),
