@@ -25,6 +25,7 @@ import {
   SETTING_ORDER,
   stateTag,
 } from "./AnalysisPage";
+import { withRecording } from "./backendRecording";
 import { formatLikelihood } from "./causeLikelihood";
 import { ComparisonTrends, SideBadge, type SideLabel, type TrendSide } from "./ComparisonTrends";
 import {
@@ -141,7 +142,14 @@ export function AnalysisComparisonPage({
             if (!measurement) {
               setLoadingPath(path);
               try {
-                measurement = await measureRecordingForComparison(path, backendSettings, feeder);
+                // Waits for any file being opened; a request dropped meanwhile loads nothing.
+                const measured = await withRecording(() =>
+                  id === latest.current
+                    ? measureRecordingForComparison(path, backendSettings, feeder)
+                    : Promise.resolve(null),
+                );
+                if (!measured) return;
+                measurement = measured;
               } catch (reason) {
                 throw new Error(`${fileNameOf(path)}: ${String(reason)}`);
               }
@@ -164,6 +172,11 @@ export function AnalysisComparisonPage({
     return () => window.clearTimeout(timer);
     // requestKey stands for paths, feeders and backendSettings.
   }, [requestKey]);
+
+  // Leaving the page drops the measurements still waiting.
+  useEffect(() => () => {
+    latest.current += 1;
+  }, []);
 
   const sides = useMemo(() => {
     const result: Side[] = [];

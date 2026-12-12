@@ -3,7 +3,7 @@ import type { Criteria, LightningActivity } from "./criteria";
 import type { CauseKey, FaultTree } from "./faultTree";
 import type { AnalysisSettings } from "./settings";
 import type { AnalysisSummary } from "./types";
-import type { RecentRecording } from "./recentRecordings";
+import { recordingPathKey, type RecentRecording } from "./recentRecordings";
 
 export interface AnalysisArchiveReport {
   formatVersion: 1;
@@ -17,6 +17,8 @@ export interface AnalysisArchiveReport {
     sampleRateHz: number;
     sampleCount: number;
     triggerSampleIndex: number;
+    /** Station-local epoch seconds of the trigger; reports saved before it was kept lack it. */
+    triggerEpochSeconds?: number;
   };
   analysis: {
     feederName: string;
@@ -53,6 +55,39 @@ export interface ArchivedRecordingEntry {
 }
 
 export type AnalysisArchiveEntry = ApprovedAnalysisArchiveEntry | ArchivedRecordingEntry;
+
+/** A recording kept in Analisa OK, as a row of the recordings list. */
+export interface ArchivedRecording extends RecentRecording {
+  /** Its folder in Analisa OK: "Feeder / Kategori". */
+  archiveFolder: string;
+}
+
+/** The recordings in Analisa OK, newest first, each once, so they can be picked for a comparison. */
+export function archivedRecordings(entries: AnalysisArchiveEntry[]): ArchivedRecording[] {
+  const seen = new Set<string>();
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+  return [...entries]
+    .sort((left, right) => Date.parse(right.addedAt) - Date.parse(left.addedAt))
+    .flatMap((entry) => {
+      const recording: RecentRecording = entry.kind === "recording"
+        ? entry.recording
+        : {
+          path: entry.report.recording.path,
+          stationName: entry.report.recording.stationName,
+          deviceName: entry.report.recording.deviceName,
+          triggerEpochSeconds: number(entry.report.recording.triggerEpochSeconds) ?? Number.NaN,
+          openedAt: Date.parse(entry.addedAt),
+          lineFrequencyHz: number(entry.report.recording.lineFrequencyHz),
+          sampleRateHz: number(entry.report.recording.sampleRateHz),
+          sampleCount: number(entry.report.recording.sampleCount),
+          bays: [entry.report.analysis.feederName],
+        };
+      const key = recordingPathKey(recording.path);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ ...recording, archiveFolder: `${entry.folderFeeder} / ${entry.folderCategory}` }];
+    });
+}
 
 export interface AnalysisArchiveFolder {
   feeder: string;

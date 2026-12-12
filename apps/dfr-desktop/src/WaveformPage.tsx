@@ -148,6 +148,8 @@ export function WaveformToolbar({
   onFeederChange,
   onZoom,
   onResetZoom,
+  canZoomIn,
+  canZoomOut,
 }: {
   record: RecordSummary;
   selectedFeederName: string;
@@ -155,6 +157,9 @@ export function WaveformToolbar({
   onFeederChange: (feederName: string) => void;
   onZoom: (factor: number) => void;
   onResetZoom: () => void;
+  canZoomIn: boolean;
+  /** Whether the charts are zoomed in, so zooming out or resetting does something. */
+  canZoomOut: boolean;
 }) {
   const triggerTime = formatStationTime(
     record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz,
@@ -189,9 +194,9 @@ export function WaveformToolbar({
           Akhir · {formatStationTime(record.startEpochSecondsLocal + durationMarkers[1] / 1000)}
         </span>
       </div>
-      <button className="button-subtle tabbar-button" onClick={() => onZoom(0.8)} aria-label="Zoom in">Zoom +</button>
-      <button className="button-subtle tabbar-button" onClick={() => onZoom(1.25)} aria-label="Zoom out">Zoom −</button>
-      <button className="button-subtle tabbar-button" onClick={onResetZoom}>Reset zoom</button>
+      <button className="button-subtle tabbar-button" onClick={() => onZoom(0.8)} disabled={!canZoomIn} aria-label="Zoom in">Zoom +</button>
+      <button className="button-subtle tabbar-button" onClick={() => onZoom(1.25)} disabled={!canZoomOut} aria-label="Zoom out">Zoom −</button>
+      <button className="button-subtle tabbar-button" onClick={onResetZoom} disabled={!canZoomOut}>Reset zoom</button>
     </div>
   );
 }

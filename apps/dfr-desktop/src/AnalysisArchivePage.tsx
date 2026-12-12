@@ -142,6 +142,11 @@ export function AnalysisArchivePage({
     event: ReactKeyboardEvent<HTMLElement>,
     entry: AnalysisArchiveEntry,
   ) {
+    if (event.key === "Enter" && event.target === event.currentTarget) {
+      event.preventDefault();
+      onOpenRecording(entry.kind === "analysis" ? entry.report.recording.path : entry.recording.path);
+      return;
+    }
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -196,7 +201,7 @@ export function AnalysisArchivePage({
                       className="analysis-archive-entry"
                       key={entry.id}
                       tabIndex={0}
-                      aria-label={`${fileNameOf(recording.path)}, klik kanan atau tekan Shift+F10 untuk memindahkan`}
+                      aria-label={`${fileNameOf(recording.path)}, Enter untuk membuka, Shift+F10 untuk memindahkan`}
                       aria-haspopup="dialog"
                       aria-expanded={contextMenu?.entryId === entry.id}
                       aria-keyshortcuts="Shift+F10"

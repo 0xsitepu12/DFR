@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import { AnalysisPage } from "./AnalysisPage";
+import { withRecording } from "./backendRecording";
 import {
   addAnalysisToArchive,
   archiveRecentRecording,
@@ -64,6 +65,8 @@ const DEFAULT_MARKER_HALF_WIDTH_MS = 50;
 /** Debounce for the analysis call while the sample slider or parameters move. */
 const ANALYSIS_DEBOUNCE_MS = 100;
 const APP_TITLE = "DFR Analisis";
+/** The Grafik tab zooms in no further than this many cycles. */
+const MIN_WAVEFORM_ZOOM_CYCLES = 2;
 
 function App() {
   const [record, setRecord] = useState<RecordSummary | null>(null);
@@ -76,13 +79,18 @@ function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("waveform");
   const [showArchive, setShowArchive] = useState(false);
   const [showComparison, setShowComparison] = useState(false);
+  /** Where the open recording came from, so closing it goes back there. */
+  const [openedFrom, setOpenedFrom] = useState<"list" | "archive">("list");
   const [archiveEntries, setArchiveEntries] = useState<AnalysisArchiveEntry[]>([]);
   const [sample, setSample] = useState(0);
   const [settings, setSettings] = useState<AnalysisSettings>(DEFAULT_SETTINGS);
   const [lightningActivity, setLightningActivity] = useState<LightningActivity>("unset");
   const [timeBounds, setTimeBounds] = useState<TimeBounds>(null);
   const [durationMarkers, setDurationMarkers] = useState<DurationMarkers>([0, 0]);
+  /** A file is being opened. */
   const [busy, setBusy] = useState(false);
+  /** The comparison page is measuring its recordings; opening a file waits for it. */
+  const [comparisonBusy, setComparisonBusy] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -205,12 +213,21 @@ function App() {
     if (Number.isFinite(bounds[0]) && Number.isFinite(bounds[1])) setTimeBounds(bounds);
   }
 
+  const fullTimeMs = record ? ((record.sampleCount - 1) / record.sampleRateHz) * 1000 : 0;
+  const minZoomSpanMs = record ? Math.min(fullTimeMs, (MIN_WAVEFORM_ZOOM_CYCLES * 1000) / record.lineFrequencyHz) : 0;
+  const visibleSpanMs = timeBounds ? timeBounds[1] - timeBounds[0] : fullTimeMs;
+
   function zoomAll(factor: number) {
-    const maxTime = record ? ((record.sampleCount - 1) / record.sampleRateHz) * 1000 : 0;
-    const [min, max] = timeBounds ?? [0, maxTime];
+    const [min, max] = timeBounds ?? [0, fullTimeMs];
     const center = (min + max) / 2;
-    const nextSpan = Math.min(maxTime || max - min, (max - min) * factor);
-    setTimeBounds([Math.max(0, center - nextSpan / 2), Math.min(maxTime, center + nextSpan / 2)]);
+    const nextSpan = Math.min(fullTimeMs, Math.max(minZoomSpanMs, (max - min) * factor));
+    if (nextSpan >= fullTimeMs - 1e-6) {
+      setTimeBounds(null);
+      return;
+    }
+    // Near an end the window slides inward instead of shrinking.
+    const start = Math.min(Math.max(0, center - nextSpan / 2), fullTimeMs - nextSpan);
+    setTimeBounds([start, start + nextSpan]);
   }
 
   async function openRecording() {
@@ -221,18 +238,22 @@ function App() {
     if (typeof path === "string") await loadRecording(path);
   }
 
-  async function loadRecording(path: string) {
+  async function loadRecording(path: string, from: "list" | "archive" = "list") {
+    if (busyRef.current) return;
     if (!isRecordingFile(path)) {
       setError(`Format tidak didukung: ${fileNameOf(path)}. Buka file .cdf atau .zip.`);
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setLoadingPath(path);
     setError("");
     setArchiveNotice("");
     setTimeBounds(null);
+    // Leaving the comparison drops its waiting measurements before this file loads.
+    setShowComparison(false);
     try {
-      const summary = await invoke<RecordSummary>("load_record", { path });
+      const summary = await withRecording(() => invoke<RecordSummary>("load_record", { path }));
       const durationMs = Math.max(0, (summary.sampleCount - 1) / summary.sampleRateHz * 1000);
       const triggerMs = summary.triggerSampleIndex / summary.sampleRateHz * 1000;
       setDurationMarkers([
@@ -242,7 +263,7 @@ function App() {
       setRecord(summary);
       setActiveTab("waveform");
       setShowArchive(false);
-      setShowComparison(false);
+      setOpenedFrom(from);
       setSelectedFeeder(summary.feeders[0]?.name ?? "");
       setSample(summary.triggerSampleIndex);
       setLightningActivity("unset");
@@ -273,7 +294,8 @@ function App() {
     setRecordPath(null);
     setSelectedFeeder("");
     setActiveTab("waveform");
-    setShowArchive(false);
+    // Back to where the recording was opened from: the list or Analisa OK.
+    setShowArchive(openedFrom === "archive");
     setShowComparison(false);
     setTimeBounds(null);
     setError("");
@@ -303,6 +325,7 @@ function App() {
           sampleRateHz: record.sampleRateHz,
           sampleCount: record.sampleCount,
           triggerSampleIndex: record.triggerSampleIndex,
+          triggerEpochSeconds: record.startEpochSecondsLocal + record.triggerSampleIndex / record.sampleRateHz,
         },
         analysis: {
           feederName: selectedFeeder,
@@ -433,7 +456,12 @@ function App() {
               <span className="identity-divider">·</span>
               <span>{record.sampleCount.toLocaleString("id-ID")} sampel</span>
             </div>
-            <button className="button-subtle" onClick={closeRecording} disabled={busy}>
+            <button
+              className="button-subtle"
+              onClick={closeRecording}
+              disabled={busy}
+              title={openedFrom === "archive" ? "Tutup dan kembali ke Analisa OK" : "Tutup dan kembali ke daftar rekaman"}
+            >
               Tutup rekaman
             </button>
             <button className="button-primary" onClick={openRecording} disabled={busy} title="Ctrl+O">
@@ -452,6 +480,17 @@ function App() {
       {archiveNotice && (
         <div className="success-banner" role="status">
           <span>{archiveNotice}</span>
+          {record && (
+            <button
+              className="banner-action"
+              onClick={() => {
+                closeRecording();
+                setShowArchive(true);
+              }}
+            >
+              Lihat di Analisa OK
+            </button>
+          )}
           <button aria-label="Tutup notifikasi" onClick={() => setArchiveNotice("")}>×</button>
         </div>
       )}
@@ -468,7 +507,7 @@ function App() {
           busy={busy}
           loadingPath={loadingPath}
           onOpen={openRecording}
-          onOpenRecent={(path) => void loadRecording(path)}
+          onOpenRecent={(path) => void loadRecording(path, showArchive ? "archive" : "list")}
           onForget={(path) => setRecent((previous) => forgetRecording(previous, path))}
           showArchive={showArchive}
           onToggleArchive={() => {
@@ -483,7 +522,7 @@ function App() {
           onExitComparison={() => setShowComparison(false)}
           settings={settings}
           onSettingChange={updateSetting}
-          onComparisonBusyChange={setBusy}
+          onComparisonBusyChange={setComparisonBusy}
           archiveEntries={archiveEntries}
           availableFeeders={archiveFeeders}
           onMoveArchive={moveArchivedAnalysis}
@@ -510,6 +549,8 @@ function App() {
                 onFeederChange={selectFeeder}
                 onZoom={zoomAll}
                 onResetZoom={() => setTimeBounds(null)}
+                canZoomIn={visibleSpanMs > minZoomSpanMs + 1e-6}
+                canZoomOut={timeBounds !== null}
               />
             ) : (
               <div className="record-meta">
@@ -591,10 +632,12 @@ function App() {
       )}
 
       <footer className="statusbar">
-        <span className={busy ? "status-state busy" : "status-state"}>
+        <span className={busy || comparisonBusy ? "status-state busy" : "status-state"}>
           {busy && loadingPath
             ? `Memuat ${fileNameOf(loadingPath)}…`
-            : "Siap"}
+            : comparisonBusy
+              ? "Menghitung perbandingan…"
+              : "Siap"}
         </span>
         {recordPath && <span className="status-path" title={recordPath}>{recordPath}</span>}
         <span className="status-keys"><kbd>Ctrl+O</kbd> Buka file</span>

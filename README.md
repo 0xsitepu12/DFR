@@ -186,6 +186,10 @@ variasi skema yang belum tercakup.
 Setiap kali aplikasi dijalankan, logo pembuka tampil sekitar 2,5 detik: ubin biru muncul, gelombang dengan lonjakan gangguan tergambar, lalu titik gangguan berkilat. Klik atau tombol apa pun melewatinya; dengan pengaturan "kurangi animasi" di Windows logo tampil diam sebentar saja.
 
 Sebelum rekaman dibuka, aplikasi menampilkan daftar rekaman terakhir (trigger, gardu, perangkat, bay, sampling, durasi, file) dengan panel detail. Buka file lewat tombol **Buka file…**, Ctrl+O, klik dua kali pada daftar, atau seret file `.cdf` / `.cdf.zip` ke jendela. Status bar di bawah menampilkan path file yang terbuka.
+Hasil di **Analisa OK** dibuka dengan klik dua kali atau Enter; **Tutup rekaman** kembali ke tempat rekaman
+dibuka (daftar atau Analisa OK), dan setelah hasil disimpan, **Lihat di Analisa OK** pada notifikasi langsung
+membukanya. Di tab Grafik, zoom berhenti pada dua siklus. Tombol toolbar layar awal bisa dipindah dengan
+panah kiri/kanan.
 
 | Tab | Isi |
 | --- | --- |
@@ -198,8 +202,13 @@ Parameter, input petir, dan rentang penanda dipakai bersama oleh tab Grafik, Ana
 
 ### Bandingkan analisa
 
-Dari layar awal, tombol **Pilih file untuk dibandingkan** memilih dua rekaman (A dan B); keduanya dihitung
-ulang seperti tab Analisis, di trigger masing-masing dengan penanda ±50 ms, tanpa disimpan ke Analisa OK.
+Dari layar awal, tombol **Pilih file untuk dibandingkan** membuka mode pilih: klik baris atau Spasi
+mencentang dua rekaman (A dan B), lalu **Bandingkan 2/2** (atau Enter); **Batal** keluar dari mode pilih.
+Rekaman yang sudah dipindah ke Analisa OK ikut tampil di bawah daftar ("Dari Analisa OK"), sehingga gangguan
+baru bisa dibandingkan dengan kasus yang sudah dikonfirmasi.
+Keduanya dihitung ulang seperti tab Analisis, di trigger masing-masing dengan penanda ±50 ms, tanpa disimpan
+ke Analisa OK. **Kembali ke daftar** bisa dipakai kapan saja, juga saat perhitungan berjalan; membuka file
+lain menunggu perhitungan yang sedang berjalan selesai, karena backend memegang satu rekaman.
 Halamannya berisi:
 
 - **Rekaman**: satu baris per rekaman (file, gardu, perangkat, trigger, fs, f, durasi, pra-trigger) dengan
