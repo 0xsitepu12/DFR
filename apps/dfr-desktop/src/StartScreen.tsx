@@ -7,7 +7,7 @@ import {
   type AnalysisArchiveEntry,
   type AnalysisArchiveFolder,
 } from "./analysisArchive";
-import type { AnalysisComparisonResult } from "./analysisComparison";
+import type { AnalysisSettings, SettingKey } from "./settings";
 import { CAUSE_LABELS } from "./faultTree";
 import { formatNumber, formatStationTime } from "./formatters";
 import { fileNameOf, folderOf, recordingPathKey, type RecentRecording } from "./recentRecordings";
@@ -64,8 +64,9 @@ export function StartScreen({
   showComparison,
   onCompareRecent,
   onExitComparison,
-  comparisonResults,
-  comparisonError,
+  settings,
+  onSettingChange,
+  onComparisonBusyChange,
   archiveEntries,
   availableFeeders,
   onMoveArchive,
@@ -82,8 +83,9 @@ export function StartScreen({
   showComparison: boolean;
   onCompareRecent: (paths: string[]) => void;
   onExitComparison: () => void;
-  comparisonResults: AnalysisComparisonResult[];
-  comparisonError: string;
+  settings: AnalysisSettings;
+  onSettingChange: (key: SettingKey, value: number) => void;
+  onComparisonBusyChange: (busy: boolean) => void;
   archiveEntries: AnalysisArchiveEntry[];
   availableFeeders: string[];
   onMoveArchive: (id: string, folder: AnalysisArchiveFolder) => void;
@@ -394,11 +396,10 @@ export function StartScreen({
 
       {showComparison ? (
         <AnalysisComparisonPage
-          results={comparisonResults}
-          selectedPaths={comparisonPaths}
-          isLoading={busy}
-          loadingPath={loadingPath}
-          error={comparisonError}
+          paths={comparisonPaths}
+          settings={settings}
+          onSettingChange={onSettingChange}
+          onBusyChange={onComparisonBusyChange}
         />
       ) : showArchive ? (
         <AnalysisArchivePage

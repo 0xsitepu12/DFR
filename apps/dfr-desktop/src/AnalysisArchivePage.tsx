@@ -7,6 +7,7 @@ import {
   type AnalysisArchiveEntry,
   type AnalysisArchiveFolder,
 } from "./analysisArchive";
+import { ArchiveReportSummary } from "./ArchiveReportSummary";
 import { fileNameOf } from "./recentRecordings";
 import "./AnalysisArchivePage.css";
 
@@ -222,7 +223,7 @@ export function AnalysisArchivePage({
                             {entry.kind === "analysis" ? "Lihat ringkasan tersimpan" : "Status analisis"}
                           </summary>
                           {entry.kind === "analysis"
-                            ? <pre>{JSON.stringify(entry.report, null, 2)}</pre>
+                            ? <ArchiveReportSummary report={entry.report} />
                             : <p>Rekaman ini dipindahkan dari daftar depan; belum ada laporan analisis tersimpan.</p>}
                         </details>
                       </div>

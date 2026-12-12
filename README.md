@@ -24,6 +24,7 @@ DFR/
 │       │   ├── CycleTrendPanel.tsx     # tren arus fasa, IN & tegangan per siklus (tab Analisis)
 │       │   ├── SplashScreen.tsx        # logo pembuka saat aplikasi dijalankan (+ SplashScreen.css)
 │       │   ├── StartScreen.tsx         # layar awal: daftar rekaman terakhir dan detailnya
+│       │   ├── AnalysisComparisonPage.tsx  # Bandingkan analisa: dua rekaman A dan B (+ analysisComparison.ts, ComparisonTrends.tsx)
 │       │   ├── recentRecordings.ts     # daftar rekaman terakhir di localStorage
 │       │   ├── AnalysisFlowchart.tsx   # tab Alur analisis (diagram)
 │       │   ├── JournalPage.tsx         # tab Jurnal (ringkasan literatur gangguan pohon)
@@ -169,9 +170,12 @@ variasi skema yang belum tercakup.
   fasa/tanah terhadap arus nominal) pada magnitudo satu siklus. Satu fasa yang melewati
   ambang tanpa arus tanah yang terkonfirmasi tidak langsung dilabeli sebagai gangguan tanah;
   ini bukan algoritma proteksi penuh.
-- **Lokasi gangguan** (`analysis::locate`) memakai metode reaktansi satu-sisi tanpa faktor
-  kompensasi urutan-nol (k0). Hasilnya adalah estimasi awal untuk mempersempit area
-  pencarian di lapangan, bukan angka final — terutama untuk gangguan yang melibatkan tanah.
+- **Lokasi gangguan** (`analysis::locate`) memakai metode reaktansi satu-sisi. Loop
+  fasa-tanah dikompensasi faktor urutan-nol k0 = (X0 − X1) / (3·X1): arus loop =
+  I fasa + k0 × (IR + IS + IT). Loop fasa-fasa dan tiga fasa tidak memakai k0. Resistansi
+  diabaikan (k0 hanya dari reaktansi), jadi resistansi gangguan dan aliran beban dari ujung
+  lain masih menggeser hasil. Hasilnya estimasi awal untuk mempersempit area pencarian di
+  lapangan, bukan angka final.
 - **Channel digital**: tata letak bit sudah dicocokkan dengan ukuran file dan urutan trip →
   PMT lepas → A/R pada tiga rekaman nyata. Perubahan status yang bertahan kurang dari 1 ms
   dianggap kedip dan dibuang. Jenis sinyal (PMT, trip, A/R, proteksi, teleproteksi) dan fasanya
@@ -186,11 +190,34 @@ Sebelum rekaman dibuka, aplikasi menampilkan daftar rekaman terakhir (trigger, g
 | Tab | Isi |
 | --- | --- |
 | **Grafik** | Waveform tegangan, arus, dan IN per feeder dengan dua penanda rentang kejadian. Baris terakhirnya **PMT**: satu garis per kutub PMT, trip, dan A/R bay terpilih pada sumbu waktu yang sama (garis tipis = masuk/tidak aktif, garis tebal = lepas/aktif, waktu tiap perubahan dalam ms dari trigger). Peringatan PMT tidak masuk lagi setelah A/R dan tautan ke bay lain yang PMT-nya bergerak tampil di samping judul halaman. Di sampingnya ada indikator petir (IN, durasi IN, ripple) dan spektrum harmonisa orde 2–10 + THD. |
-| **Analisis** | Halaman padat untuk engineer. Baris atas berisi parameter: feeder, panjang saluran, X1, In, rasio pickup fasa/tanah, ambang perubahan dan ripple, input petir, serta titik sampel. Di bawahnya: satu baris hasil (jenis gangguan, lokasi, penyebab menurut flowchart dengan skornya); tren per siklus dari awal rekaman sampai +300 ms setelah trigger dalam tiga grafik dengan tombol zoom + / − yang sinkron (arus fasa skala log dengan saat kutub terbuka; arus netral IN dalam ampere dengan periode kenaikan yang dihitung, ambang, dan nilai pra-trigger; tegangan pu dengan pita 0,6–0,9 pu); tabel per kanal (RMS pra/kejadian, Δ, Kej/Pra, ripple, THD, H2/H4/H6, sel melewati ambang disorot); tabel keputusan flowchart (terukur, syarat, P(Ya), hasil); dan peringkat penyebab. |
+| **Analisis** | Halaman padat untuk engineer. Baris atas berisi parameter: feeder, panjang saluran, X1, X0 (dengan k0 hasil hitungan di sampingnya), In, rasio pickup fasa/tanah, ambang perubahan dan ripple, input petir, serta titik sampel. Di bawahnya: satu baris hasil (jenis gangguan, lokasi, penyebab menurut flowchart dengan skornya); tren per siklus dari awal rekaman sampai +300 ms setelah trigger dalam tiga grafik dengan tombol zoom + / − yang sinkron (arus fasa skala log dengan saat kutub terbuka; arus netral IN dalam ampere dengan periode kenaikan yang dihitung, ambang, dan nilai pra-trigger; tegangan pu dengan pita 0,6–0,9 pu); tabel per kanal (RMS pra/kejadian, Δ, Kej/Pra, ripple, THD, H2/H4/H6, sel melewati ambang disorot); tabel keputusan flowchart (terukur, syarat, P(Ya), hasil); dan peringkat penyebab. |
 | **Alur analisis** | Diagram flowchart penyebab gangguan, dengan jalur aktif, nilai ukur di tiap kotak, dan persentase tiap penyebab. |
 | **Jurnal** | Ringkasan literatur gangguan pohon: perbandingan aturan POHON aplikasi dengan temuan jurnal, ciri gangguan pohon, dan ringkasan tiap makalah dengan tautan ke sumbernya (dibuka di browser). |
 
 Parameter, input petir, dan rentang penanda dipakai bersama oleh tab Grafik, Analisis, dan Alur analisis.
+
+### Bandingkan analisa
+
+Dari layar awal, tombol **Pilih file untuk dibandingkan** memilih dua rekaman (A dan B); keduanya dihitung
+ulang seperti tab Analisis, di trigger masing-masing dengan penanda ±50 ms, tanpa disimpan ke Analisa OK.
+Halamannya berisi:
+
+- **Rekaman**: satu baris per rekaman (file, gardu, perangkat, trigger, fs, f, durasi, pra-trigger) dengan
+  pilihan feeder dan input petir sendiri, lalu **parameter bersama** yang sama dengan tab Analisis
+  (mengubahnya menghitung ulang keduanya). **Tukar A ⇄ B** membalik urutan.
+- **Ringkasan hasil** (kiri) dan **tren per siklus** (kanan), sama lebar dan sama tinggi. Ringkasan:
+  besaran | satuan | A | B | Δ (B − A) | Δ % terhadap A, dikelompokkan: klasifikasi, lokasi gangguan
+  (jarak, % saluran, k0), arus, tegangan, dan THD (tanpa Δ %, karena sudah persen). Baris bertanda bila
+  hasil teks A dan B berbeda.
+- Tren: kolom A dan kolom B, masing-masing empat grafik ke bawah (arus fasa, arus netral, tegangan fasa,
+  tegangan antar-fasa). Tiap grafik memakai skala sumbu y sendiri, supaya gangguan kecil tidak tampak
+  datar di samping yang besar; sumbu waktu dihitung dari trigger masing-masing (ms) dan labelnya hanya di
+  baris bawah. Satu tombol zoom di pojok kanan berlaku untuk semua grafik.
+- **Pengukuran per kanal** (baris A dan B per kanal, 60%) di samping **harmonisa per fasa** (40%), seperti
+  panel harmonisa di tab Grafik: pilih Tegangan atau Arus, kartu THD tegangan dan arus, dan batang orde
+  2–10 per fasa untuk A dan B pada skala yang sama.
+- **Evaluasi kriteria flowchart** (syarat sekali, lalu nilai dan status A dan B) di samping **kemungkinan
+  penyebab** (skor A dan B per penyebab, tanda "Alur" pada hasil jalur flowchart).
 
 ## Alur analisis penyebab gangguan
 

@@ -32,25 +32,27 @@ const ZONE = "rgba(2, 132, 199, 0.12)";
 const POLE_OPEN = "rgba(107, 112, 121, 0.12)";
 const MARKER_COLORS = ["#0284c7", "#d97706"] as const;
 /** Currents below this are drawn on the floor of the log axis. */
-const CURRENT_FLOOR_AMPS = 1;
+export const CURRENT_FLOOR_AMPS = 1;
 /** Each + or − press halves or doubles the visible time span. */
 const ZOOM_STEP = 2;
 /** The narrowest view, in cycles. */
-const MIN_VISIBLE_CYCLES = 8;
+export const MIN_VISIBLE_CYCLES = 8;
 /** The trends end this long after the trigger: the fault and the breaker's first trip lie within it. */
-const TREND_AFTER_TRIGGER_MS = 300;
+export const TREND_AFTER_TRIGGER_MS = 300;
 
 /** A shaded stretch of time (x) or of value (y), or a dashed line where from equals to. */
-interface Band {
+export interface Band {
   axis: "x" | "y";
   from: number;
   to: number;
   color: string;
   dashed?: boolean;
+  /** Dash pattern of a dashed line; 4 on, 3 off when left out. */
+  dash?: number[];
 }
 
 /** Draws the bands under the traces. */
-function bandsPlugin(bands: Band[]): Plugin<"line"> {
+export function bandsPlugin(bands: Band[]): Plugin<"line"> {
   return {
     id: "cycleTrendBands",
     beforeDatasetsDraw(chart) {
@@ -66,7 +68,7 @@ function bandsPlugin(bands: Band[]): Plugin<"line"> {
         if (band.dashed) {
           ctx.strokeStyle = band.color;
           ctx.lineWidth = 1.25;
-          ctx.setLineDash([4, 3]);
+          ctx.setLineDash(band.dash ?? [4, 3]);
           ctx.beginPath();
           if (band.axis === "x") {
             ctx.moveTo(start, chartArea.top);
@@ -91,7 +93,7 @@ function bandsPlugin(bands: Band[]): Plugin<"line"> {
   };
 }
 
-function baseOptions(unitLabel: (value: number) => string, min: number, max: number): ChartOptions<"line"> {
+export function baseOptions(unitLabel: (value: number) => string, min: number, max: number): ChartOptions<"line"> {
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -638,7 +640,7 @@ function TrendLegend({
 }
 
 /** The + and − in the corner of each chart: halve or double the visible time span. */
-function ZoomButtons({
+export function ZoomButtons({
   canZoomIn,
   canZoomOut,
   onZoomIn,

@@ -135,4 +135,6 @@ export interface LocationSummary {
   distanceKm: number;
   percentOfLine: number;
   outsideLine: boolean;
+  /** k0 applied to a phase-to-ground loop; null for loops that need none. */
+  residualCompensation: number | null;
 }

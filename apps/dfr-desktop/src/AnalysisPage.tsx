@@ -28,6 +28,7 @@ import { NumberInput } from "./NumberInput";
 import {
   groundThresholdAmps,
   phaseThresholdAmps,
+  residualCompensation,
   SETTING_FIELDS,
   type AnalysisSettings,
   type SettingKey,
@@ -65,7 +66,7 @@ interface AnalysisPageProps {
 }
 
 /** One row per flowchart decision box, in flowchart order. */
-const DECISIONS: { key: DecisionKey; title: string; parts: (criteria: Criteria) => Criterion[] }[] = [
+export const DECISIONS: { key: DecisionKey; title: string; parts: (criteria: Criteria) => Criterion[] }[] = [
   { key: "change", title: "Perubahan arus dan tegangan", parts: (c) => [c.change] },
   { key: "neutral", title: "Arus netral (IN) terdeteksi", parts: (c) => [c.neutral] },
   { key: "lightning", title: "Aktivitas petir", parts: (c) => [c.lightning] },
@@ -76,11 +77,12 @@ const DECISIONS: { key: DecisionKey; title: string; parts: (criteria: Criteria) 
   { key: "loading", title: "Beban pra-gangguan ≥ 80%", parts: (c) => [c.loading] },
 ];
 
-const HARMONIC_ORDERS = [2, 4, 6] as const;
+export const HARMONIC_ORDERS = [2, 4, 6] as const;
 
-const SETTING_ORDER: SettingKey[] = [
+export const SETTING_ORDER: SettingKey[] = [
   "lineLengthKm",
   "x1OhmPerKm",
+  "x0OhmPerKm",
   "nominalCurrentAmps",
   "phaseRatio",
   "groundRatio",
@@ -88,7 +90,7 @@ const SETTING_ORDER: SettingKey[] = [
   "rippleThresholdPercent",
 ];
 
-function stateTag(state: FlowElementState) {
+export function stateTag(state: FlowElementState) {
   if (state === "met") return { className: "yes", label: "Ya" };
   if (state === "not-met") return { className: "no", label: "Tidak" };
   if (state === "unknown") return { className: "unknown", label: "Data kurang" };
@@ -140,6 +142,15 @@ function TitleRow({ record, selectedFeederName }: AnalysisPageProps) {
   );
 }
 
+/** The values a setting works out to, shown beside its field: k0 and the pickups in amps. */
+export function derivedSettingLabels(settings: AnalysisSettings): Partial<Record<SettingKey, string>> {
+  return {
+    x0OhmPerKm: `k0 ${formatNumber(residualCompensation(settings), 2)}`,
+    phaseRatio: `${formatNumber(phaseThresholdAmps(settings), 0)} A`,
+    groundRatio: `${formatNumber(groundThresholdAmps(settings), 0)} A`,
+  };
+}
+
 function ControlBar({
   record,
   selectedFeederName,
@@ -153,10 +164,7 @@ function ControlBar({
   durationMarkers,
 }: AnalysisPageProps) {
   const lastSample = Math.max(record.sampleCount - 1, 0);
-  const derived: Partial<Record<SettingKey, string>> = {
-    phaseRatio: `${formatNumber(phaseThresholdAmps(settings), 0)} A`,
-    groundRatio: `${formatNumber(groundThresholdAmps(settings), 0)} A`,
-  };
+  const derived = derivedSettingLabels(settings);
   const windowMs = durationMarkers[1] - durationMarkers[0];
   const cycleMs = 1000 / record.lineFrequencyHz;
 
@@ -270,6 +278,11 @@ function ResultStrip({ analysis, record, tree, likelihood }: AnalysisPageProps) 
             <small className={location.outsideLine ? "eng-warning" : undefined}>
               {formatNumber(location.percentOfLine, 1)}% saluran{location.outsideLine ? ", di luar saluran" : ""}
             </small>
+            {location.residualCompensation !== null && (
+              <small title="Arus loop fasa-tanah dikompensasi: I fasa + k0 × (IR + IS + IT)">
+                k0 {formatNumber(location.residualCompensation, 2)}
+              </small>
+            )}
           </strong>
         ) : (
           <span className="eng-result-note">{analysis?.locationMessage ?? "—"}</span>
@@ -290,28 +303,24 @@ function ResultStrip({ analysis, record, tree, likelihood }: AnalysisPageProps) 
   );
 }
 
-function harmonicPercent(channel: HarmonicChannel | undefined, orders: number[], order: number) {
+export function harmonicPercent(channel: HarmonicChannel | undefined, orders: number[], order: number) {
   const index = orders.indexOf(order);
   return channel && index >= 0 ? channel.harmonicPercent[index] : null;
 }
 
-function ChannelTable({ metrics, metricsError, harmonics, settings }: AnalysisPageProps) {
-  if (!metrics) {
-    return (
-      <section className="panel eng-section">
-        <h2 className="eng-section-title">Pengukuran per kanal</h2>
-        <p className="eng-empty">{metricsError || "Mengukur kanal pada rentang marker..."}</p>
-      </section>
-    );
-  }
+export interface ChannelMeasurementRow {
+  channel: ChannelRmsChange;
+  perUnit: number | null;
+  ripple: number | null;
+  spectrum: HarmonicChannel | undefined;
+}
 
-  const orders = harmonics?.harmonicOrders ?? [];
-  const rows: {
-    channel: ChannelRmsChange;
-    perUnit: number | null;
-    ripple: number | null;
-    spectrum: HarmonicChannel | undefined;
-  }[] = [
+/** VR, VS, VT, IR, IS, IT, then IN: one row per channel of the measurement table. */
+export function channelMeasurementRows(
+  metrics: ChecklistMetrics,
+  harmonics: HarmonicSpectrum | null,
+): ChannelMeasurementRow[] {
+  return [
     ...metrics.voltage.map((channel, index) => ({
       channel,
       perUnit: voltagePerUnit(channel),
@@ -326,6 +335,20 @@ function ChannelTable({ metrics, metricsError, harmonics, settings }: AnalysisPa
     })),
     { channel: metrics.ground, perUnit: null, ripple: null, spectrum: undefined },
   ];
+}
+
+function ChannelTable({ metrics, metricsError, harmonics, settings }: AnalysisPageProps) {
+  if (!metrics) {
+    return (
+      <section className="panel eng-section">
+        <h2 className="eng-section-title">Pengukuran per kanal</h2>
+        <p className="eng-empty">{metricsError || "Mengukur kanal pada rentang marker..."}</p>
+      </section>
+    );
+  }
+
+  const orders = harmonics?.harmonicOrders ?? [];
+  const rows = channelMeasurementRows(metrics, harmonics);
   const over = (value: number | null, threshold: number) =>
     value !== null && Number.isFinite(value) && value >= threshold ? "flag" : undefined;
 

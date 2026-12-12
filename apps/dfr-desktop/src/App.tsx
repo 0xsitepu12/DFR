@@ -5,7 +5,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnalysisFlowchart } from "./AnalysisFlowchart";
 import { AnalysisPage } from "./AnalysisPage";
-import { analyzeRecordingForComparison, type AnalysisComparisonResult } from "./analysisComparison";
 import {
   addAnalysisToArchive,
   archiveRecentRecording,
@@ -77,8 +76,6 @@ function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("waveform");
   const [showArchive, setShowArchive] = useState(false);
   const [showComparison, setShowComparison] = useState(false);
-  const [comparisonResults, setComparisonResults] = useState<AnalysisComparisonResult[]>([]);
-  const [comparisonError, setComparisonError] = useState("");
   const [archiveEntries, setArchiveEntries] = useState<AnalysisArchiveEntry[]>([]);
   const [sample, setSample] = useState(0);
   const [settings, setSettings] = useState<AnalysisSettings>(DEFAULT_SETTINGS);
@@ -133,6 +130,7 @@ function App() {
           sample,
           lineLengthKm: settings.lineLengthKm,
           x1OhmPerKm: settings.x1OhmPerKm,
+          x0OhmPerKm: settings.x0OhmPerKm,
           nominalCurrentAmps: settings.nominalCurrentAmps,
           phaseRatio: settings.phaseRatio,
           groundRatio: settings.groundRatio,
@@ -361,30 +359,6 @@ function App() {
     }
   }
 
-  async function compareRecentRecordings(paths: string[]) {
-    setShowArchive(false);
-    setShowComparison(true);
-    setComparisonResults([]);
-    setComparisonError("");
-    setBusy(true);
-    try {
-      const results: AnalysisComparisonResult[] = [];
-      for (const path of paths) {
-        setLoadingPath(path);
-        try {
-          results.push(await analyzeRecordingForComparison(path, settings));
-        } catch (reason) {
-          throw new Error(`${fileNameOf(path)}: ${String(reason)}`);
-        }
-      }
-      setComparisonResults(results);
-    } catch (reason) {
-      setComparisonError(String(reason));
-    } finally {
-      setBusy(false);
-      setLoadingPath(null);
-    }
-  }
 
   // Window-level handlers read the latest functions through refs, so they register once.
   const openRef = useRef(openRecording);
@@ -502,10 +476,14 @@ function App() {
             setShowArchive((current) => !current);
           }}
           showComparison={showComparison}
-          onCompareRecent={(paths) => void compareRecentRecordings(paths)}
+          onCompareRecent={() => {
+            setShowArchive(false);
+            setShowComparison(true);
+          }}
           onExitComparison={() => setShowComparison(false)}
-          comparisonResults={comparisonResults}
-          comparisonError={comparisonError}
+          settings={settings}
+          onSettingChange={updateSetting}
+          onComparisonBusyChange={setBusy}
           archiveEntries={archiveEntries}
           availableFeeders={archiveFeeders}
           onMoveArchive={moveArchivedAnalysis}

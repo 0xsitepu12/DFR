@@ -99,6 +99,8 @@ struct AnalysisRequest {
     sample: usize,
     line_length_km: f64,
     x1_ohm_per_km: f64,
+    /// Zero-sequence reactance, for the ground-loop compensation k0.
+    x0_ohm_per_km: f64,
     nominal_current_amps: f64,
     /// Phase pickup as a multiple of the nominal current.
     phase_ratio: f64,
@@ -143,6 +145,8 @@ struct LocationSummary {
     distance_km: f64,
     percent_of_line: f64,
     outside_line: bool,
+    /// The k0 applied to a phase-to-ground loop, `None` for the other loops.
+    residual_compensation: Option<f64>,
 }
 
 #[tauri::command]
@@ -370,15 +374,23 @@ fn analyze_record(
         sample,
         line_length_km,
         x1_ohm_per_km,
+        x0_ohm_per_km,
         nominal_current_amps,
         phase_ratio,
         ground_ratio,
         event_start_sample,
         event_end_sample,
     } = request;
-    if [line_length_km, x1_ohm_per_km, nominal_current_amps, phase_ratio, ground_ratio]
-        .iter()
-        .any(|value| !value.is_finite() || *value <= 0.0)
+    if [
+        line_length_km,
+        x1_ohm_per_km,
+        x0_ohm_per_km,
+        nominal_current_amps,
+        phase_ratio,
+        ground_ratio,
+    ]
+    .iter()
+    .any(|value| !value.is_finite() || *value <= 0.0)
     {
         return Err("Parameter analisis harus berupa angka positif.".to_string());
     }
@@ -439,6 +451,7 @@ fn analyze_record(
             &LineParameters {
                 length_km: line_length_km,
                 x1_ohm_per_km,
+                x0_ohm_per_km,
             },
         );
         let (location, location_message) = match location_result {
@@ -602,6 +615,7 @@ fn location_summary(result: LocateResult) -> LocationSummary {
         distance_km: result.distance_km,
         percent_of_line: result.percent_of_line,
         outside_line: result.outside_line,
+        residual_compensation: result.residual_compensation,
     }
 }
 
